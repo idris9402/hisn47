@@ -6,4 +6,4 @@ dist/
 .venv/
 .pytest_cache/
 *.jsonl
-hisn.toml
+hisn47.toml

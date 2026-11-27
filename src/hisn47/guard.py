@@ -14,7 +14,7 @@ from .secrets import Finding, redact, scan_secrets
 
 
 class HisnBlocked(Exception):
-    """Raised when Hisn blocks an input, output or tool call."""
+    """Raised when Hisn47 blocks an input, output or tool call."""
 
     def __init__(self, reasons: list[str]):
         super().__init__("; ".join(reasons))

@@ -1,9 +1,9 @@
-# 🛡️ Hisn — a firewall for AI agents
+# 🛡️ Hisn47 — a firewall for AI agents
 
-**Hisn** (Arabic *حصن*, "fortress") sits between your AI agent and the outside world.
+**Hisn47** (Arabic *حصن*, "fortress") sits between your AI agent and the outside world.
 It inspects everything the agent **reads**, **says** and **does**:
 
-| Threat | What Hisn does |
+| Threat | What Hisn47 does |
 |---|---|
 | **Prompt injection** hidden in web pages, emails, PDFs or tool output | Scores the content and blocks it before the agent obeys it (English, French, Arabic, hidden Unicode tricks) |
 | **Secret leaks** — API keys, tokens, private keys, card numbers, IBANs | Redacts them from agent output; blocks tool calls that try to send them out |
@@ -15,15 +15,15 @@ Zero dependencies. Pure Python 3.11+. Works with any agent framework.
 ## Install
 
 ```bash
-pip install git+https://github.com/idris9402/hisn.git
+pip install git+https://github.com/idris9402/hisn47.git
 ```
 
 ## 30-second example
 
 ```python
-from hisn import Guard, HisnBlocked
+from hisn47 import Guard, HisnBlocked
 
-guard = Guard("hisn.toml", audit_log="audit.jsonl")
+guard = Guard("hisn47.toml", audit_log="audit.jsonl")
 
 # 1. Before the agent reads untrusted content
 check = guard.check_input(web_page_text, source="web")
@@ -48,13 +48,13 @@ Run the full demo: `python examples/demo.py`
 ## Command line
 
 ```bash
-hisn scan suspicious_email.txt        # exit code 1 if unsafe
-cat page.html | hisn scan --json
+hisn47 scan suspicious_email.txt        # exit code 1 if unsafe
+cat page.html | hisn47 scan --json
 ```
 
 ## Policy file
 
-Copy [`hisn.example.toml`](hisn.example.toml) to `hisn.toml`:
+Copy [`hisn47.example.toml`](hisn47.example.toml) to `hisn47.toml`:
 
 ```toml
 injection_threshold = 0.5
@@ -68,9 +68,9 @@ require_approval = ["send_email", "make_payment"]
 blocked_domains = ["pastebin.com", "webhook.site"]
 ```
 
-## Hisn Cloud (coming soon)
+## Hisn47 Cloud (coming soon)
 
-The open-source core will always be free. **Hisn Cloud** adds, for teams and companies:
+The open-source core will always be free. **Hisn47 Cloud** adds, for teams and companies:
 
 - Central dashboard for all your agents
 - Continuously updated attack signatures and ML-based detection
@@ -78,7 +78,7 @@ The open-source core will always be free. **Hisn Cloud** adds, for teams and com
 - Slack / email alerts and approval workflows
 - Priority support
 
-👉 Interested? Open an issue titled **"Hisn Cloud early access"**.
+👉 Interested? Open an issue titled **"Hisn47 Cloud early access"**.
 
 ## Development
 

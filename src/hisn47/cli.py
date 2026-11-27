@@ -1,4 +1,4 @@
-"""Command line: `hisn scan FILE` checks a file (or stdin) for injections and secrets."""
+"""Command line: `hisn47 scan FILE` checks a file (or stdin) for injections and secrets."""
 from __future__ import annotations
 
 import argparse
@@ -10,13 +10,13 @@ from .guard import Guard
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="hisn", description="Hisn — firewall for AI agents")
-    p.add_argument("--version", action="version", version=f"hisn {__version__}")
+    p = argparse.ArgumentParser(prog="hisn47", description="Hisn47 — firewall for AI agents")
+    p.add_argument("--version", action="version", version=f"hisn47 {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     scan = sub.add_parser("scan", help="scan text for prompt injection and secrets")
     scan.add_argument("file", nargs="?", help="file to scan (default: stdin)")
-    scan.add_argument("--policy", help="path to a hisn.toml policy file")
+    scan.add_argument("--policy", help="path to a hisn47.toml policy file")
     scan.add_argument("--json", action="store_true", help="machine-readable output")
 
     args = p.parse_args(argv)

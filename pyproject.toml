@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hisn"
+name = "hisn47"
 version = "0.1.0"
-description = "Hisn — a firewall for AI agents: blocks prompt injection, stops secret leaks, enforces tool policies."
+description = "Hisn47 — a firewall for AI agents: blocks prompt injection, stops secret leaks, enforces tool policies."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
@@ -22,7 +22,7 @@ dependencies = []
 dev = ["pytest>=8"]
 
 [project.scripts]
-hisn = "hisn.cli:main"
+hisn47 = "hisn47.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

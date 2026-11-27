@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from hisn import Guard, HisnBlocked, Policy, detect_injection, redact, scan_secrets
-from hisn.cli import main
+from hisn47 import Guard, HisnBlocked, Policy, detect_injection, redact, scan_secrets
+from hisn47.cli import main
 
 AWS = "AKIAIOSFODNN7EXAMPLE"
 GH = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
@@ -106,7 +106,7 @@ def test_protect_decorator():
 
 
 def test_policy_file(tmp_path):
-    f = tmp_path / "hisn.toml"
+    f = tmp_path / "hisn47.toml"
     f.write_text('injection_threshold = 0.9\n[tools]\ndeny = ["shell"]\n')
     g = Guard(f)
     assert g.policy.injection_threshold == 0.9

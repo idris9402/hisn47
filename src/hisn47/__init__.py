@@ -1,4 +1,4 @@
-"""Hisn (حصن) — a firewall for AI agents.
+"""Hisn47 (حصن) — a firewall for AI agents.
 
 Blocks prompt injection, stops secret leaks and enforces tool-call policies.
 """
