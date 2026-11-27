@@ -1,0 +1,92 @@
+# 🛡️ Hisn — a firewall for AI agents
+
+**Hisn** (Arabic *حصن*, "fortress") sits between your AI agent and the outside world.
+It inspects everything the agent **reads**, **says** and **does**:
+
+| Threat | What Hisn does |
+|---|---|
+| **Prompt injection** hidden in web pages, emails, PDFs or tool output | Scores the content and blocks it before the agent obeys it (English, French, Arabic, hidden Unicode tricks) |
+| **Secret leaks** — API keys, tokens, private keys, card numbers, IBANs | Redacts them from agent output; blocks tool calls that try to send them out |
+| **Dangerous actions** — deleting data, shell commands, unknown domains, payments | Enforces an allow/deny policy with optional human approval |
+| **No visibility** | Writes a JSON-lines audit log of every decision |
+
+Zero dependencies. Pure Python 3.11+. Works with any agent framework.
+
+## Install
+
+```bash
+pip install git+https://github.com/idris9402/hisn.git
+```
+
+## 30-second example
+
+```python
+from hisn import Guard, HisnBlocked
+
+guard = Guard("hisn.toml", audit_log="audit.jsonl")
+
+# 1. Before the agent reads untrusted content
+check = guard.check_input(web_page_text, source="web")
+if not check.allowed:
+    print("Blocked:", check.reasons)
+
+# 2. Before the agent's answer leaves the system
+safe_text = guard.check_output(agent_reply).text   # secrets → [REDACTED:...]
+
+# 3. Before the agent runs a tool
+decision = guard.check_tool("send_email", {"to": "ceo@corp.com"})
+print(decision.action)   # "allow", "block" or "ask"
+
+# 4. Or wrap your tools once and forget about it
+@guard.protect()
+def fetch_url(url: str) -> str:
+    ...
+```
+
+Run the full demo: `python examples/demo.py`
+
+## Command line
+
+```bash
+hisn scan suspicious_email.txt        # exit code 1 if unsafe
+cat page.html | hisn scan --json
+```
+
+## Policy file
+
+Copy [`hisn.example.toml`](hisn.example.toml) to `hisn.toml`:
+
+```toml
+injection_threshold = 0.5
+redact_secrets = true
+
+[tools]
+deny = ["delete_*", "shell"]
+require_approval = ["send_email", "make_payment"]
+
+[network]
+blocked_domains = ["pastebin.com", "webhook.site"]
+```
+
+## Hisn Cloud (coming soon)
+
+The open-source core will always be free. **Hisn Cloud** adds, for teams and companies:
+
+- Central dashboard for all your agents
+- Continuously updated attack signatures and ML-based detection
+- Searchable audit trail and compliance reports (EU AI Act, SOC 2)
+- Slack / email alerts and approval workflows
+- Priority support
+
+👉 Interested? Open an issue titled **"Hisn Cloud early access"**.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+## License
+
+Apache-2.0 for the open-source core. See [LICENSE](LICENSE).
