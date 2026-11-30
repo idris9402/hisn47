@@ -7,7 +7,7 @@ from .injection import InjectionResult, detect_injection
 from .policy import Decision, Policy
 from .secrets import Finding, redact, scan_secrets
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = [
     "Guard", "HisnBlocked", "CheckResult", "Policy", "Decision",
     "detect_injection", "InjectionResult", "scan_secrets", "redact", "Finding",

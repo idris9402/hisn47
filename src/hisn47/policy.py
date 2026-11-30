@@ -9,13 +9,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+DEFAULT_BLOCKED_ARG_PATTERNS = [r"rm\s+-rf\s+/", r"(?i)drop\s+table", r"curl[^|]*\|\s*(?:ba)?sh"]
+
 DEFAULT_POLICY = {
     "injection_threshold": 0.5,
     "redact_secrets": True,
     "block_on_secret_in_tool_args": True,
     "tools": {"allow": ["*"], "deny": [], "require_approval": []},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
-    "arguments": {"blocked_patterns": [r"rm\s+-rf\s+/", r"(?i)drop\s+table", r"curl[^|]*\|\s*(?:ba)?sh"]},
+    "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
 }
 
 _URL = re.compile(r"https?://[^\s'\"<>]+")
@@ -41,7 +43,9 @@ class Policy:
     tools_approval: list[str] = field(default_factory=list)
     allowed_domains: list[str] = field(default_factory=lambda: ["*"])
     blocked_domains: list[str] = field(default_factory=list)
-    blocked_arg_patterns: list[str] = field(default_factory=list)
+    # Same safe defaults as Policy.default(): Policy() and Policy(tools_allow=...)
+    # keep blocking dangerous arguments unless you explicitly pass a list.
+    blocked_arg_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_ARG_PATTERNS))
 
     @classmethod
     def from_dict(cls, data: dict) -> "Policy":

@@ -58,7 +58,7 @@ Copy [`hisn47.example.toml`](hisn47.example.toml) to `hisn47.toml`:
 
 ```toml
 injection_threshold = 0.5
-redact_secrets = true
+redact_secrets = true        # false = block outputs that contain secrets instead of redacting
 
 [tools]
 deny = ["delete_*", "shell"]

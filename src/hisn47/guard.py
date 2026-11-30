@@ -89,11 +89,45 @@ class Guard:
         self._audit("tool", decision.allowed, decision.reasons, tool=tool)
         return decision
 
+    # ---- tool results: any type ------------------------------------
+    def _sanitize(self, value: Any, tool: str) -> Any:
+        """Scan a tool result for injected instructions and secrets.
+
+        Walks str, bytes, dict, list, tuple and set recursively.
+        Secrets are redacted when ``redact_secrets`` is true; otherwise the
+        result is blocked with :class:`HisnBlocked`.
+        """
+        if isinstance(value, str):
+            inbound = self.check_input(value, source=f"tool:{tool}")
+            if not inbound.allowed:
+                raise HisnBlocked(inbound.reasons)
+            outbound = self.check_output(value)
+            if not outbound.allowed:
+                raise HisnBlocked(outbound.reasons)
+            return outbound.text
+        if isinstance(value, (bytes, bytearray)):
+            text = bytes(value).decode("utf-8", errors="replace")
+            clean = self._sanitize(text, tool)
+            if clean == text:
+                return value
+            return type(value)(clean.encode("utf-8"))
+        if isinstance(value, dict):
+            return type(value)((self._sanitize(k, tool), self._sanitize(v, tool)) for k, v in value.items())
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return type(value)(self._sanitize(v, tool) for v in value)
+        return value
+
     def protect(self, tool_name: str | None = None) -> Callable:
         """Decorator: guard a Python function used as an agent tool.
 
-        Checks the call against the policy, then scans the result for
-        injected instructions and redacts secrets before the agent sees it.
+        Checks the call against the policy, then scans the result (strings,
+        bytes, dicts, lists, tuples, sets, nested) for injected instructions
+        and secrets before the agent sees it. Secrets are redacted when
+        ``redact_secrets`` is true, otherwise the call raises HisnBlocked.
+
+        Note: output checks run *after* the tool has executed, so they protect
+        what the agent sees, not the tool's side effects. Use the policy
+        (deny / require_approval) to stop dangerous actions before they run.
         """
         def decorator(fn: Callable) -> Callable:
             name = tool_name or fn.__name__
@@ -105,11 +139,6 @@ class Guard:
                 if not decision.allowed:
                     raise HisnBlocked(decision.reasons)
                 out = fn(*args, **kwargs)
-                if isinstance(out, str):
-                    inbound = self.check_input(out, source=f"tool:{name}")
-                    if not inbound.allowed:
-                        raise HisnBlocked(inbound.reasons)
-                    return self.check_output(out).text
-                return out
+                return self._sanitize(out, name)
             return wrapper
         return decorator
