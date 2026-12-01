@@ -172,3 +172,17 @@ def test_redact_false_blocks_instead_of_leaking():
     with pytest.raises(HisnBlocked):
         tool()
     assert g.check_output("key AKIAIOSFODNN7EXAMPLE").text == "key AKIAIOSFODNN7EXAMPLE"
+
+
+def test_protect_binds_positional_args_to_names():
+    from hisn47 import Guard, HisnBlocked, Policy
+    seen = {}
+    g = Guard(Policy.from_dict({"tools": {"require_approval": ["make_payment"]}}),
+              on_approval=lambda tool, args: seen.update(args) or True)
+
+    @g.protect()
+    def make_payment(to, amount):
+        return "ok"
+
+    make_payment("bob", 1)
+    assert seen == {"to": "bob", "amount": 1}

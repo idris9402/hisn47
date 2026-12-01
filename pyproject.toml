@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hisn47"
-version = "0.1.1"
+version = "0.1.2"
 description = "Hisn47 — a firewall for AI agents: blocks prompt injection, stops secret leaks, enforces tool policies."
 readme = "README.md"
 requires-python = ">=3.11"

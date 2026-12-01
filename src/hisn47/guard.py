@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import inspect
 import json
 import time
 from dataclasses import dataclass, field
@@ -134,7 +135,12 @@ class Guard:
 
             @functools.wraps(fn)
             def wrapper(*args: Any, **kwargs: Any) -> Any:
-                call_args = {"args": list(args), **kwargs} if args else dict(kwargs)
+                try:
+                    bound = inspect.signature(fn).bind(*args, **kwargs)
+                    call_args = {k: (list(v) if isinstance(v, tuple) else v)
+                                 for k, v in bound.arguments.items()}
+                except (TypeError, ValueError):
+                    call_args = {"args": list(args), **kwargs} if args else dict(kwargs)
                 decision = self.check_tool(name, call_args)
                 if not decision.allowed:
                     raise HisnBlocked(decision.reasons)
