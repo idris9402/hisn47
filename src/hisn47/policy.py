@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .secrets import compile_extra_patterns, scan_secrets
+
 DEFAULT_BLOCKED_ARG_PATTERNS = [r"rm\s+-rf\s+/", r"(?i)drop\s+table", r"curl[^|]*\|\s*(?:ba)?sh"]
 
 DEFAULT_POLICY = {
@@ -18,6 +20,7 @@ DEFAULT_POLICY = {
     "tools": {"allow": ["*"], "deny": [], "require_approval": []},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
     "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
+    "secrets": {"extra_patterns": {}},
 }
 
 _URL = re.compile(r"https?://[^\s'\"<>]+")
@@ -46,6 +49,11 @@ class Policy:
     # Same safe defaults as Policy.default(): Policy() and Policy(tools_allow=...)
     # keep blocking dangerous arguments unless you explicitly pass a list.
     blocked_arg_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_ARG_PATTERNS))
+    # Your own secret formats: {rule_name: regex}. Validated when the policy is built.
+    secret_patterns: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        compile_extra_patterns(self.secret_patterns)   # fail early on a bad name or regex
 
     @classmethod
     def from_dict(cls, data: dict) -> "Policy":
@@ -53,6 +61,7 @@ class Policy:
         tools = {**DEFAULT_POLICY["tools"], **merged.get("tools", {})}
         net = {**DEFAULT_POLICY["network"], **merged.get("network", {})}
         args = {**DEFAULT_POLICY["arguments"], **merged.get("arguments", {})}
+        secrets = {**DEFAULT_POLICY["secrets"], **merged.get("secrets", {})}
         return cls(
             injection_threshold=float(merged["injection_threshold"]),
             redact_secrets=bool(merged["redact_secrets"]),
@@ -63,6 +72,7 @@ class Policy:
             allowed_domains=list(net["allowed_domains"]),
             blocked_domains=list(net["blocked_domains"]),
             blocked_arg_patterns=list(args["blocked_patterns"]),
+            secret_patterns=dict(secrets["extra_patterns"]),
         )
 
     @classmethod
@@ -105,8 +115,7 @@ class Policy:
                 return Decision("block", [f"domain '{host}' is not allowed"])
 
         if self.block_on_secret_in_tool_args:
-            from .secrets import scan_secrets
-            leaks = scan_secrets(args_text)
+            leaks = scan_secrets(args_text, extra_patterns=self.secret_patterns)
             if leaks:
                 return Decision("block", [f"tool arguments contain a secret ({leaks[0].rule})"])
 

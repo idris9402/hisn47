@@ -69,7 +69,7 @@ class Guard:
 
     # ---- outbound: text the agent is about to send or show ----------
     def check_output(self, text: str) -> CheckResult:
-        findings = scan_secrets(text)
+        findings = scan_secrets(text, extra_patterns=self.policy.secret_patterns)
         if not findings:
             self._audit("output", True, [])
             return CheckResult(True, text)

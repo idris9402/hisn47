@@ -66,7 +66,33 @@ require_approval = ["send_email", "make_payment"]
 
 [network]
 blocked_domains = ["pastebin.com", "webhook.site"]
+
+# Your own secret formats (name = 'regex'); matches become [REDACTED:name]
+[secrets.extra_patterns]
+acme_key = 'acme_[a-z0-9]{24}'
 ```
+
+### Custom secret patterns
+
+Built-in rules cover common formats (AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, Google, JWT, private keys, `Authorization: Bearer ...`, secrets in URL query strings such as `?key=...`, `NAME_API_KEY=...` assignments, cards, IBANs). For anything else, add your own regexes in the policy file as above, or in code:
+
+```python
+from hisn47 import Guard, Policy
+
+guard = Guard(Policy(secret_patterns={
+    "acme_key": r"acme_[a-z0-9]{24}",
+    # name a group "secret" to redact only that part and keep the context
+    "internal_header": r"X-Internal-Auth:\s*(?P<secret>\S+)",
+}))
+```
+
+Custom rules apply everywhere the built-in ones do: agent output, tool results and tool arguments. A bad rule name, a regex that does not compile, one that matches the empty string, or a name that clashes with a built-in rule raises `ValueError` when the policy is created.
+
+## Scope and limits
+
+- Hisn47 only sees text that passes through it. It does **not** touch your server logs, error trackers, stack traces or frontend bundles, where keys often leak. Use log scrubbing and a repository/CI secret scanner for those.
+- Detection is pattern-based (plus a high-entropy fallback for long random strings), so unusual formats need a custom pattern. Expect some false positives and some misses.
+- `check_input` looks for prompt injection only; secrets are scanned in agent output, tool results and tool arguments.
 
 ## Hisn47 Cloud (coming soon)
 

@@ -186,3 +186,104 @@ def test_protect_binds_positional_args_to_names():
 
     make_payment("bob", 1)
     assert seen == {"to": "bob", "amount": 1}
+
+
+# ---- leak shapes reported on r/indie_startups (Path-Hairy) -------------
+def test_bearer_token_is_redacted_even_when_opaque():
+    text = "Authorization: Bearer 7f3a9c1e5b2d4f68"
+    findings = scan_secrets(text)
+    assert [f.rule for f in findings] == ["bearer_token"]
+    # only the token is replaced; the header name and scheme stay readable
+    assert redact(text, findings) == "Authorization: Bearer [REDACTED:bearer_token]"
+
+
+def test_secret_in_url_query_param_is_redacted():
+    text = "GET /v1/data?page=2&key=Zk9aQ3xT7mP2vN8w HTTP/1.1"
+    findings = scan_secrets(text)
+    assert [f.rule for f in findings] == ["url_secret_param"]
+    assert redact(text, findings) == "GET /v1/data?page=2&key=[REDACTED:url_secret_param] HTTP/1.1"
+
+
+def test_env_style_assignment_with_custom_name_is_redacted():
+    text = "MY_SERVICE_KEY=abcd1234efgh5678"
+    findings = scan_secrets(text)
+    assert [f.rule for f in findings] == ["env_secret_assignment"]
+    assert redact(text, findings) == "MY_SERVICE_KEY=[REDACTED:env_secret_assignment]"
+
+
+def test_specific_rule_still_wins_over_env_assignment():
+    findings = scan_secrets("OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789")
+    assert [f.rule for f in findings] == ["openai_key"]
+
+
+@pytest.mark.parametrize("text", [
+    "The bearer of bad news arrived.",
+    "Use Bearer authentication for the API.",
+    "GET /items?page=2&sort=asc&key=short",
+    "GET /items?token=abc",
+    "MONKEY=banana12345",
+    "Set the Authorization header before calling the endpoint.",
+])
+def test_new_rules_do_not_flag_normal_text(text):
+    assert scan_secrets(text) == []
+
+
+# ---- custom secret patterns --------------------------------------------
+ACME = "acme_" + "abcdefghij0123456789abcd"
+
+
+def test_custom_pattern_scans_and_redacts():
+    findings = scan_secrets(f"token is {ACME} ok", extra_patterns={"acme_key": r"acme_[a-z0-9]{24}"})
+    assert [f.rule for f in findings] == ["acme_key"]
+    assert redact(f"token is {ACME} ok", findings) == "token is [REDACTED:acme_key] ok"
+    assert scan_secrets(f"token is {ACME} ok") == []          # not built in
+
+
+def test_custom_pattern_named_group_redacts_only_the_secret():
+    pattern = {"internal_header": r"X-Internal-Auth:\s*(?P<secret>\S+)"}
+    text = "X-Internal-Auth: s3cr3t-value"
+    assert redact(text, scan_secrets(text, extra_patterns=pattern)) == (
+        "X-Internal-Auth: [REDACTED:internal_header]")
+
+
+def test_custom_patterns_from_policy_file(tmp_path):
+    f = tmp_path / "hisn47.toml"
+    f.write_text("[secrets.extra_patterns]\nacme_key = 'acme_[a-z0-9]{24}'\n")
+    g = Guard(f)
+    out = g.check_output(f"see {ACME}")
+    assert out.allowed and ACME not in out.text and "[REDACTED:acme_key]" in out.text
+    blocked = g.check_tool("http_post", {"body": ACME})
+    assert not blocked.allowed and "acme_key" in blocked.reasons[0]
+
+
+def test_custom_patterns_apply_to_tool_results():
+    g = Guard(Policy(secret_patterns={"acme_key": r"acme_[a-z0-9]{24}"}))
+
+    @g.protect()
+    def fetch():
+        return {"data": f"value {ACME}"}
+
+    assert fetch() == {"data": "value [REDACTED:acme_key]"}
+
+
+def test_cli_uses_custom_patterns(tmp_path, capsys):
+    pol = tmp_path / "hisn47.toml"
+    pol.write_text("[secrets.extra_patterns]\nacme_key = 'acme_[a-z0-9]{24}'\n")
+    doc = tmp_path / "doc.txt"
+    doc.write_text(f"key: {ACME}")
+    assert main(["scan", str(doc)]) == 0               # not a built-in format
+    assert main(["scan", str(doc), "--policy", str(pol)]) == 1
+    assert ACME not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("patterns, message", [
+    ({"bad name": "x+"}, "invalid secret rule name"),
+    ({"jwt": r"x+"}, "clashes with a built-in rule"),
+    ({"broken": "(unclosed"}, "invalid regex"),
+    ({"everything": "a*"}, "empty string"),
+])
+def test_invalid_custom_patterns_are_rejected(patterns, message):
+    with pytest.raises(ValueError, match=message):
+        Policy(secret_patterns=patterns)
+    with pytest.raises(ValueError, match=message):
+        scan_secrets("text", extra_patterns=patterns)
