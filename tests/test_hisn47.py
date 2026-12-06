@@ -287,3 +287,44 @@ def test_invalid_custom_patterns_are_rejected(patterns, message):
         Policy(secret_patterns=patterns)
     with pytest.raises(ValueError, match=message):
         scan_secrets("text", extra_patterns=patterns)
+
+
+# ---- run ids in the audit log -------------------------------------------
+def test_run_context_tags_audit_records(tmp_path):
+    from hisn47 import current_run_id
+    log = tmp_path / "audit.jsonl"
+    g = Guard(audit_log=log)
+    assert current_run_id() is None
+    with g.run("job-42"):
+        assert current_run_id() == "job-42"
+        g.check_tool("read_file", {"path": "a.txt"})
+        g.check_output("hello")
+    g.check_tool("read_file", {"path": "b.txt"})          # outside the block
+    assert current_run_id() is None
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [r.get("run_id") for r in records] == ["job-42", "job-42", None]
+
+
+def test_run_context_is_restored_after_error_and_nests():
+    from hisn47 import current_run_id
+    g = Guard()
+    with pytest.raises(RuntimeError):
+        with g.run("outer"):
+            with g.run("inner"):
+                assert current_run_id() == "inner"
+            assert current_run_id() == "outer"
+            raise RuntimeError
+    assert current_run_id() is None
+
+
+def test_run_context_covers_protect(tmp_path):
+    log = tmp_path / "audit.jsonl"
+    g = Guard(audit_log=log)
+
+    @g.protect()
+    def fetch():
+        return "ok"
+
+    with g.run("r1"):
+        fetch()
+    assert all(json.loads(l).get("run_id") == "r1" for l in log.read_text().splitlines())

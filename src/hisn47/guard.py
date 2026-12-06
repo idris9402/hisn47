@@ -1,6 +1,8 @@
 """The Guard: one object that sits between your agent and the outside world."""
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import functools
 import inspect
 import json
@@ -12,6 +14,18 @@ from typing import Any, Callable
 from .injection import detect_injection
 from .policy import Decision, Policy
 from .secrets import Finding, redact, scan_secrets
+
+
+_RUN_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("hisn47_run_id", default=None)
+
+
+def current_run_id() -> str | None:
+    """The run id set by ``Guard.run(...)`` in the current context, if any.
+
+    Other layers (for example an idempotency layer) can read it to build a key
+    that matches the ``run_id`` field in Hisn47's audit log.
+    """
+    return _RUN_ID.get()
 
 
 class HisnBlocked(Exception):
@@ -50,11 +64,30 @@ class Guard:
         self.audit_log = Path(audit_log) if audit_log else None
         self.on_approval = on_approval
 
+    # ---- run context ------------------------------------------------
+    @contextlib.contextmanager
+    def run(self, run_id: str):
+        """Tag every audit record written inside the block with ``run_id``.
+
+        >>> with guard.run("job-42"):
+        ...     guard.check_tool("send_email", {"to": "a@b.c"})
+
+        Works across threads and asyncio tasks (it uses a context variable).
+        """
+        token = _RUN_ID.set(str(run_id))
+        try:
+            yield
+        finally:
+            _RUN_ID.reset(token)
+
     # ---- audit ------------------------------------------------------
     def _audit(self, event: str, allowed: bool, reasons: list[str], **extra: Any) -> None:
         if not self.audit_log:
             return
         record = {"ts": time.time(), "event": event, "allowed": allowed, "reasons": reasons, **extra}
+        run_id = _RUN_ID.get()
+        if run_id is not None:
+            record["run_id"] = run_id
         with self.audit_log.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 

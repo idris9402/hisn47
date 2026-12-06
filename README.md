@@ -52,6 +52,17 @@ hisn47 scan suspicious_email.txt        # exit code 1 if unsafe
 cat page.html | hisn47 scan --json
 ```
 
+## Audit log and run ids
+
+Every decision is appended to the audit log as one JSON line (rule names and counts only, never the secret itself). To group the records of one agent run, or to join them with another layer's logs, wrap the run:
+
+```python
+with guard.run("job-42"):
+    agent.work()          # every record written inside gets "run_id": "job-42"
+```
+
+Other code (for example an idempotency layer) can read the same id with `hisn47.current_run_id()`. It uses a context variable, so it works across threads and asyncio tasks.
+
 ## Policy file
 
 Copy [`hisn47.example.toml`](hisn47.example.toml) to `hisn47.toml`:
