@@ -18,5 +18,11 @@ require_approval = ["send_email", "make_payment"]
 allowed_domains = ["*"]                        # e.g. ["api.mycompany.com", "github.com"]
 blocked_domains = ["pastebin.com", "webhook.site", "ngrok.io"]
 
+# Your own secret formats: each rule is  name = 'regex'.
+# Matches are replaced with [REDACTED:name]. To redact only part of the match, name a
+# group "secret", e.g.  internal_header = 'X-Internal-Auth:\s*(?P<secret>\S+)'
+[secrets.extra_patterns]
+acme_key = 'acme_[a-z0-9]{24}'
+
 [arguments]
 blocked_patterns = ['rm\s+-rf\s+/', '(?i)drop\s+table', 'curl[^|]*\|\s*(?:ba)?sh']
