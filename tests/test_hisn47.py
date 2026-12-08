@@ -328,3 +328,74 @@ def test_run_context_covers_protect(tmp_path):
     with g.run("r1"):
         fetch()
     assert all(json.loads(l).get("run_id") == "r1" for l in log.read_text().splitlines())
+
+
+# ---- effect tiers and call hash -------------------------------------------
+def test_effect_requires_approval_regardless_of_tool_name():
+    p = Policy.from_dict({"tools": {"approval_effects": ["external", "irreversible"]}})
+    g = Guard(p)
+    # a harmless-sounding name is still asked about when its declared effect is external
+    assert Guard(p).check_tool("run", {"x": 1}, effect="external").action == "block"   # no approver -> blocked
+    assert Guard(p, on_approval=lambda t, a: True).check_tool("run", {"x": 1}, effect="external").allowed
+    assert g.check_tool("run", {"x": 1}, effect="read").allowed            # reads pass
+
+
+def test_block_effects_and_unknown_effect_modes():
+    p = Policy.from_dict({"tools": {"block_effects": ["irreversible"]}})
+    assert p.check_tool("anything", {}, effect="irreversible").action == "block"
+    assert p.check_tool("anything", {}, effect="write").action == "allow"
+    assert Policy().check_tool("anything", {}).action == "allow"            # default unchanged
+    ask = Policy.from_dict({"tools": {"unknown_effect": "ask"}})
+    assert ask.check_tool("anything", {}).action == "ask"
+    assert ask.check_tool("anything", {}, effect="read").action == "allow"
+    deny = Policy.from_dict({"tools": {"unknown_effect": "block"}})
+    assert deny.check_tool("anything", {}).action == "block"
+    assert deny.check_tool("anything", {}, effect="read").action == "allow"
+
+
+def test_protect_passes_effect():
+    p = Policy.from_dict({"tools": {"approval_effects": ["external"]}})
+    seen = []
+    g = Guard(p, on_approval=lambda t, a: seen.append((t, a)) or True)
+
+    @g.protect(effect="external")
+    def post(url):
+        return "ok"
+
+    assert post("https://example.com") == "ok"
+    assert seen == [("post", {"url": "https://example.com"})]
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"approval_effects": ["nuclear"]},
+    {"block_effects": ["nuclear"]},
+    {"unknown_effect": "maybe"},
+])
+def test_invalid_effect_settings_are_rejected(kwargs):
+    with pytest.raises(ValueError):
+        Policy(**kwargs)
+
+
+def test_invalid_declared_effect_is_blocked():
+    assert Policy().check_tool("t", {}, effect="nuclear").action == "block"
+
+
+def test_call_hash_binds_decision_to_exact_call():
+    g = Guard(Policy.from_dict({"tools": {"require_approval": ["send_email"]}}),
+              on_approval=lambda t, a: True)
+    args = {"to": "a@b.c", "body": "hi"}
+    d = g.check_tool("send_email", args)
+    assert d.allowed and d.call_hash
+    assert Guard.matches(d, "send_email", dict(args))                       # same call, any key order
+    assert Guard.matches(d, "send_email", {"body": "hi", "to": "a@b.c"})
+    assert not Guard.matches(d, "send_email", {"to": "evil@x.io", "body": "hi"})   # swapped argument
+    assert not Guard.matches(d, "other_tool", args)                         # swapped tool
+
+
+def test_call_hash_is_written_to_audit_log(tmp_path):
+    log = tmp_path / "audit.jsonl"
+    g = Guard(audit_log=log)
+    d = g.check_tool("read_file", {"path": "a.txt"}, effect="read")
+    rec = json.loads(log.read_text().splitlines()[0])
+    assert rec["call_hash"] == d.call_hash and rec["effect"] == "read"
+    assert "a.txt" not in log.read_text()                                    # hash only, never the arguments

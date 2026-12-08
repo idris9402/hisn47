@@ -13,6 +13,11 @@ block_on_secret_in_tool_args = true
 allow = ["*"]                                  # wildcard patterns
 deny = ["delete_*", "shell", "transfer_funds"]
 require_approval = ["send_email", "make_payment"]
+# Optional: rules by declared effect (read / write / external / irreversible).
+# You declare the effect with check_tool(..., effect=...) or protect(effect=...).
+approval_effects = ["external", "irreversible"]
+block_effects = []
+unknown_effect = "allow"                       # "allow", "ask" or "block" when no effect is declared
 
 [network]
 allowed_domains = ["*"]                        # e.g. ["api.mycompany.com", "github.com"]
