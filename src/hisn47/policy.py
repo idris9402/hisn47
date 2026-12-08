@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import re
 import tomllib
@@ -17,11 +18,23 @@ DEFAULT_POLICY = {
     "injection_threshold": 0.5,
     "redact_secrets": True,
     "block_on_secret_in_tool_args": True,
-    "tools": {"allow": ["*"], "deny": [], "require_approval": []},
+    "tools": {"allow": ["*"], "deny": [], "require_approval": [],
+              "approval_effects": [], "block_effects": [], "unknown_effect": "allow"},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
     "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
     "secrets": {"extra_patterns": {}},
 }
+
+EFFECTS = ("read", "write", "external", "irreversible")
+UNKNOWN_EFFECT_ACTIONS = ("allow", "ask", "block")
+
+
+def call_hash(tool: str, args: dict | None) -> str:
+    """Stable fingerprint of one tool call (name + exact arguments)."""
+    payload = json.dumps({"tool": tool, "args": args or {}}, sort_keys=True,
+                         ensure_ascii=False, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
 
 _URL = re.compile(r"https?://[^\s'\"<>]+")
 
@@ -30,6 +43,7 @@ _URL = re.compile(r"https?://[^\s'\"<>]+")
 class Decision:
     action: str                      # "allow", "block" or "ask"
     reasons: list[str] = field(default_factory=list)
+    call_hash: str = ""              # fingerprint of the exact call that was checked
 
     @property
     def allowed(self) -> bool:
@@ -49,11 +63,22 @@ class Policy:
     # Same safe defaults as Policy.default(): Policy() and Policy(tools_allow=...)
     # keep blocking dangerous arguments unless you explicitly pass a list.
     blocked_arg_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_ARG_PATTERNS))
+    # Effect classes (read / write / external / irreversible) declared by the caller,
+    # for example from MCP tool annotations you trust. A call with no declared effect
+    # is "unknown" and follows unknown_effect ("allow", "ask" or "block").
+    approval_effects: list[str] = field(default_factory=list)
+    block_effects: list[str] = field(default_factory=list)
+    unknown_effect: str = "allow"
     # Your own secret formats: {rule_name: regex}. Validated when the policy is built.
     secret_patterns: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         compile_extra_patterns(self.secret_patterns)   # fail early on a bad name or regex
+        for e in [*self.approval_effects, *self.block_effects]:
+            if e not in EFFECTS:
+                raise ValueError(f"unknown effect {e!r}; use one of {', '.join(EFFECTS)}")
+        if self.unknown_effect not in UNKNOWN_EFFECT_ACTIONS:
+            raise ValueError(f"unknown_effect must be one of {', '.join(UNKNOWN_EFFECT_ACTIONS)}")
 
     @classmethod
     def from_dict(cls, data: dict) -> "Policy":
@@ -69,6 +94,9 @@ class Policy:
             tools_allow=list(tools["allow"]),
             tools_deny=list(tools["deny"]),
             tools_approval=list(tools["require_approval"]),
+            approval_effects=list(tools["approval_effects"]),
+            block_effects=list(tools["block_effects"]),
+            unknown_effect=str(tools["unknown_effect"]),
             allowed_domains=list(net["allowed_domains"]),
             blocked_domains=list(net["blocked_domains"]),
             blocked_arg_patterns=list(args["blocked_patterns"]),
@@ -98,29 +126,45 @@ class Policy:
             return False
         return hit(self.allowed_domains)
 
-    def check_tool(self, tool: str, args: dict | None = None) -> Decision:
+    def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None) -> Decision:
+        """Decide whether a call may run. ``effect`` is optional and, when given, must be
+        one of read / write / external / irreversible."""
+        h = call_hash(tool, args)
+        if effect is not None and effect not in EFFECTS:
+            return Decision("block", [f"unknown effect {effect!r}"], h)
         reasons: list[str] = []
         args_text = json.dumps(args or {}, ensure_ascii=False)
 
         if self._match(tool, self.tools_deny) or not self._match(tool, self.tools_allow):
-            return Decision("block", [f"tool '{tool}' is not allowed by policy"])
+            return Decision("block", [f"tool '{tool}' is not allowed by policy"], h)
 
         for pat in self.blocked_arg_patterns:
             if re.search(pat, args_text):
-                return Decision("block", [f"arguments match blocked pattern {pat!r}"])
+                return Decision("block", [f"arguments match blocked pattern {pat!r}"], h)
 
         for url in _URL.findall(args_text):
             host = urlparse(url).hostname or ""
             if not self._domain_ok(host):
-                return Decision("block", [f"domain '{host}' is not allowed"])
+                return Decision("block", [f"domain '{host}' is not allowed"], h)
 
         if self.block_on_secret_in_tool_args:
             leaks = scan_secrets(args_text, extra_patterns=self.secret_patterns)
             if leaks:
-                return Decision("block", [f"tool arguments contain a secret ({leaks[0].rule})"])
+                return Decision("block", [f"tool arguments contain a secret ({leaks[0].rule})"], h)
+
+        if effect is not None and effect in self.block_effects:
+            return Decision("block", [f"effect '{effect}' is blocked by policy"], h)
+        if effect is None and self.unknown_effect == "block":
+            return Decision("block", ["no effect declared and unknown_effect is 'block'"], h)
 
         if self._match(tool, self.tools_approval):
             reasons.append(f"tool '{tool}' requires human approval")
-            return Decision("ask", reasons)
+            return Decision("ask", reasons, h)
+        if effect is not None and effect in self.approval_effects:
+            reasons.append(f"effect '{effect}' requires human approval")
+            return Decision("ask", reasons, h)
+        if effect is None and self.unknown_effect == "ask":
+            reasons.append("no effect declared: requires human approval")
+            return Decision("ask", reasons, h)
 
-        return Decision("allow", reasons)
+        return Decision("allow", reasons, h)

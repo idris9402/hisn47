@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .injection import detect_injection
-from .policy import Decision, Policy
+from .policy import Decision, Policy, call_hash
 from .secrets import Finding, redact, scan_secrets
 
 
@@ -114,14 +114,35 @@ class Guard:
         return CheckResult(False, text, findings, reasons)
 
     # ---- actions: tool calls the agent wants to make ----------------
-    def check_tool(self, tool: str, args: dict | None = None) -> Decision:
-        decision = self.policy.check_tool(tool, args)
+    def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None) -> Decision:
+        """Check one tool call. ``effect`` (read / write / external / irreversible) is optional.
+
+        The returned Decision carries ``call_hash``, a fingerprint of the exact tool and
+        arguments that were checked (and approved, if a human was asked).
+        """
+        decision = self.policy.check_tool(tool, args, effect=effect)
         if decision.action == "ask":
             approved = bool(self.on_approval and self.on_approval(tool, args or {}))
             decision = Decision("allow" if approved else "block",
-                                decision.reasons + (["approved by human"] if approved else ["not approved"]))
-        self._audit("tool", decision.allowed, decision.reasons, tool=tool)
+                                decision.reasons + (["approved by human"] if approved else ["not approved"]),
+                                decision.call_hash)
+        extra = {"effect": effect} if effect else {}
+        self._audit("tool", decision.allowed, decision.reasons, tool=tool,
+                    call_hash=decision.call_hash, **extra)
         return decision
+
+    @staticmethod
+    def matches(decision: Decision, tool: str, args: dict | None = None) -> bool:
+        """True if ``decision`` was made for exactly this tool and these arguments.
+
+        Use it when you check a call and run the tool separately, so what executes is
+        exactly what was checked and approved:
+
+            d = guard.check_tool("send_email", args, effect="external")
+            if d.allowed and Guard.matches(d, "send_email", args):
+                send_email(**args)
+        """
+        return bool(decision.call_hash) and decision.call_hash == call_hash(tool, args)
 
     # ---- tool results: any type ------------------------------------
     def _sanitize(self, value: Any, tool: str) -> Any:
@@ -151,7 +172,7 @@ class Guard:
             return type(value)(self._sanitize(v, tool) for v in value)
         return value
 
-    def protect(self, tool_name: str | None = None) -> Callable:
+    def protect(self, tool_name: str | None = None, effect: str | None = None) -> Callable:
         """Decorator: guard a Python function used as an agent tool.
 
         Checks the call against the policy, then scans the result (strings,
@@ -174,7 +195,7 @@ class Guard:
                                  for k, v in bound.arguments.items()}
                 except (TypeError, ValueError):
                     call_args = {"args": list(args), **kwargs} if args else dict(kwargs)
-                decision = self.check_tool(name, call_args)
+                decision = self.check_tool(name, call_args, effect=effect)
                 if not decision.allowed:
                     raise HisnBlocked(decision.reasons)
                 out = fn(*args, **kwargs)

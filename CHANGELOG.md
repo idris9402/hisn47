@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Effect tiers: declare a call's effect (`read`, `write`, `external`, `irreversible`) with `check_tool(..., effect=)` or `protect(effect=)`, and set `approval_effects`, `block_effects` and `unknown_effect` in the policy.
+- `Decision.call_hash` and `Guard.matches()` bind an approval to the exact tool and arguments; the audit log records the hash and effect.
+
 ## 0.2.0
 - Custom secret patterns: `[secrets.extra_patterns]` in the policy file, or `Policy(secret_patterns=...)`. A named group `secret` redacts only that part.
 - New built-in rules: `bearer_token`, `url_secret_param` (`?key=`, `&token=`), `env_secret_assignment` (`MY_SERVICE_KEY=...`).

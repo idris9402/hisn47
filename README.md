@@ -63,6 +63,33 @@ with guard.run("job-42"):
 
 Other code (for example an idempotency layer) can read the same id with `hisn47.current_run_id()`. It uses a context variable, so it works across threads and asyncio tasks.
 
+## Effect tiers and approval binding
+
+Tool names are chosen by whoever wrote the tool, so a name alone says little about what a call can do. You can also declare the **effect** of a call (`read`, `write`, `external` or `irreversible`), for example from MCP tool annotations of servers you trust, and set rules by effect:
+
+```toml
+[tools]
+approval_effects = ["external", "irreversible"]   # ask a human
+block_effects = []                                # refuse outright
+unknown_effect = "ask"                            # no effect declared: "allow" (default), "ask" or "block"
+```
+
+```python
+@guard.protect(effect="external")
+def post_message(channel, text): ...
+
+decision = guard.check_tool("send_email", args, effect="external")
+```
+
+Every decision carries a `call_hash`, a fingerprint of the exact tool and arguments that were checked (and approved). If you check a call and run the tool separately, confirm that what runs is what was approved:
+
+```python
+if decision.allowed and Guard.matches(decision, "send_email", args):
+    send_email(**args)
+```
+
+The audit log stores the hash and effect, never the arguments. Effects are declared by you; Hisn47 does not guess them, and the tool-name rules still apply as before.
+
 ## Policy file
 
 Copy [`hisn47.example.toml`](hisn47.example.toml) to `hisn47.toml`:
