@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Session state: `protect(label=private|untrusted|public)`, `guard.mark()`, `guard.session_labels()`, `guard.reset_session()`. Once a run has read private or untrusted data, effects in `[session] taint_effects` need a human (`action = "ask"`) or are blocked (`"block"`). `unlabeled_result` sets the label of undeclared results. Off by default; the audit log records the labels.
 - Effect tiers: declare a call's effect (`read`, `write`, `external`, `irreversible`) with `check_tool(..., effect=)` or `protect(effect=)`, and set `approval_effects`, `block_effects` and `unknown_effect` in the policy.
 - `Decision.call_hash` and `Guard.matches()` bind an approval to the exact tool and arguments; the audit log records the hash and effect.
 

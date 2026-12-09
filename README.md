@@ -90,6 +90,33 @@ if decision.allowed and Guard.matches(decision, "send_email", args):
 
 The audit log stores the hash and effect, never the arguments. Effects are declared by you; Hisn47 does not guess them, and the tool-name rules still apply as before.
 
+## Session state: stricter rules after private data
+
+A common failure is not one bad call but a safe-looking sequence: the agent reads something private (or something an attacker controls), then writes it somewhere public. Hisn47 can keep a few labels per run and tighten the rules once a run has read sensitive data.
+
+```toml
+[session]
+taint_effects = ["external", "irreversible"]   # restricted once the run has read private/untrusted data
+action = "ask"                                 # "ask" a human, or "block"
+unlabeled_result = "private"                   # a result with no declared label counts as private
+```
+
+```python
+@guard.protect(label="private")                 # what this tool's result carries: public | private | untrusted
+def read_crm(): ...
+
+@guard.protect(effect="external")
+def post_message(channel, text): ...
+
+with guard.run("job-42"):                       # labels are kept per run
+    read_crm()
+    post_message("#general", "...")            # now needs a human (or is blocked)
+```
+
+How it works: `protect(label=...)` records what a tool's result carries after the result passed the checks. `guard.mark("untrusted")` does the same by hand, and `guard.reset_session()` clears the current run. With the defaults nothing changes: `taint_effects` is empty and unlabeled results count as `public`.
+
+Limits, stated plainly: labels are **declared by you**, Hisn47 does not classify data on its own. The safe default is `unlabeled_result = "private"`, which makes anything undeclared count as private. State is in memory, per `Guard` object and per run id (`guard.run`), and calls without a run id share one default run.
+
 ## Policy file
 
 Copy [`hisn47.example.toml`](hisn47.example.toml) to `hisn47.toml`:

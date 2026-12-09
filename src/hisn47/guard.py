@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .injection import detect_injection
-from .policy import Decision, Policy, call_hash
+from .policy import LABELS, Decision, Policy, call_hash
 from .secrets import Finding, redact, scan_secrets
 
 
@@ -63,6 +63,7 @@ class Guard:
         self.policy = policy
         self.audit_log = Path(audit_log) if audit_log else None
         self.on_approval = on_approval
+        self._labels: dict[str, set[str]] = {}      # run key -> labels the run has read
 
     # ---- run context ------------------------------------------------
     @contextlib.contextmanager
@@ -79,6 +80,26 @@ class Guard:
             yield
         finally:
             _RUN_ID.reset(token)
+
+    # ---- session state ----------------------------------------------
+    @staticmethod
+    def _session_key() -> str:
+        return current_run_id() or "_default"
+
+    def session_labels(self) -> frozenset[str]:
+        """Labels (``private``, ``untrusted``) of the data the current run has read so far."""
+        return frozenset(self._labels.get(self._session_key(), ()))
+
+    def mark(self, label: str) -> None:
+        """Record that the current run has read data with this label (``public`` adds nothing)."""
+        if label not in LABELS:
+            raise ValueError(f"label must be one of {', '.join(LABELS)}")
+        if label != "public":
+            self._labels.setdefault(self._session_key(), set()).add(label)
+
+    def reset_session(self) -> None:
+        """Forget the labels of the current run."""
+        self._labels.pop(self._session_key(), None)
 
     # ---- audit ------------------------------------------------------
     def _audit(self, event: str, allowed: bool, reasons: list[str], **extra: Any) -> None:
@@ -121,12 +142,23 @@ class Guard:
         arguments that were checked (and approved, if a human was asked).
         """
         decision = self.policy.check_tool(tool, args, effect=effect)
+        labels = self.session_labels()
+        if (labels and effect in self.policy.session_taint_effects
+                and decision.action in ("allow", "ask")):
+            why = f"this run has read {'/'.join(sorted(labels))} data and effect '{effect}' is restricted"
+            if self.policy.session_action == "block":
+                decision = Decision("block", [why], decision.call_hash)
+            else:
+                decision = Decision("ask", decision.reasons + [why + ": requires human approval"],
+                                    decision.call_hash)
         if decision.action == "ask":
             approved = bool(self.on_approval and self.on_approval(tool, args or {}))
             decision = Decision("allow" if approved else "block",
                                 decision.reasons + (["approved by human"] if approved else ["not approved"]),
                                 decision.call_hash)
         extra = {"effect": effect} if effect else {}
+        if labels:
+            extra["session_labels"] = sorted(labels)
         self._audit("tool", decision.allowed, decision.reasons, tool=tool,
                     call_hash=decision.call_hash, **extra)
         return decision
@@ -172,7 +204,8 @@ class Guard:
             return type(value)(self._sanitize(v, tool) for v in value)
         return value
 
-    def protect(self, tool_name: str | None = None, effect: str | None = None) -> Callable:
+    def protect(self, tool_name: str | None = None, effect: str | None = None,
+                label: str | None = None) -> Callable:
         """Decorator: guard a Python function used as an agent tool.
 
         Checks the call against the policy, then scans the result (strings,
@@ -184,6 +217,9 @@ class Guard:
         what the agent sees, not the tool's side effects. Use the policy
         (deny / require_approval) to stop dangerous actions before they run.
         """
+        if label is not None and label not in LABELS:
+            raise ValueError(f"label must be one of {', '.join(LABELS)}")
+
         def decorator(fn: Callable) -> Callable:
             name = tool_name or fn.__name__
 
@@ -199,6 +235,9 @@ class Guard:
                 if not decision.allowed:
                     raise HisnBlocked(decision.reasons)
                 out = fn(*args, **kwargs)
-                return self._sanitize(out, name)
+                safe = self._sanitize(out, name)
+                # what the result carries: declared by label=, else the policy default
+                self.mark(label or self.policy.unlabeled_result)
+                return safe
             return wrapper
         return decorator

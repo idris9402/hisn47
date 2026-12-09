@@ -20,6 +20,7 @@ DEFAULT_POLICY = {
     "block_on_secret_in_tool_args": True,
     "tools": {"allow": ["*"], "deny": [], "require_approval": [],
               "approval_effects": [], "block_effects": [], "unknown_effect": "allow"},
+    "session": {"taint_effects": [], "action": "ask", "unlabeled_result": "public"},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
     "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
     "secrets": {"extra_patterns": {}},
@@ -27,6 +28,8 @@ DEFAULT_POLICY = {
 
 EFFECTS = ("read", "write", "external", "irreversible")
 UNKNOWN_EFFECT_ACTIONS = ("allow", "ask", "block")
+LABELS = ("public", "private", "untrusted")        # what a tool result carries
+SESSION_ACTIONS = ("ask", "block")
 
 
 def call_hash(tool: str, args: dict | None) -> str:
@@ -69,6 +72,13 @@ class Policy:
     approval_effects: list[str] = field(default_factory=list)
     block_effects: list[str] = field(default_factory=list)
     unknown_effect: str = "allow"
+    # Session state: once a run has read "private" or "untrusted" data, calls whose effect is
+    # in session_taint_effects need a human (session_action "ask") or are refused ("block").
+    # unlabeled_result is the label given to results of tools that declare none; use "private"
+    # to treat anything unknown as private.
+    session_taint_effects: list[str] = field(default_factory=list)
+    session_action: str = "ask"
+    unlabeled_result: str = "public"
     # Your own secret formats: {rule_name: regex}. Validated when the policy is built.
     secret_patterns: dict[str, str] = field(default_factory=dict)
 
@@ -77,6 +87,13 @@ class Policy:
         for e in [*self.approval_effects, *self.block_effects]:
             if e not in EFFECTS:
                 raise ValueError(f"unknown effect {e!r}; use one of {', '.join(EFFECTS)}")
+        for e in self.session_taint_effects:
+            if e not in EFFECTS:
+                raise ValueError(f"unknown effect {e!r}; use one of {', '.join(EFFECTS)}")
+        if self.session_action not in SESSION_ACTIONS:
+            raise ValueError(f"session action must be one of {', '.join(SESSION_ACTIONS)}")
+        if self.unlabeled_result not in LABELS:
+            raise ValueError(f"unlabeled_result must be one of {', '.join(LABELS)}")
         if self.unknown_effect not in UNKNOWN_EFFECT_ACTIONS:
             raise ValueError(f"unknown_effect must be one of {', '.join(UNKNOWN_EFFECT_ACTIONS)}")
 
@@ -87,6 +104,7 @@ class Policy:
         net = {**DEFAULT_POLICY["network"], **merged.get("network", {})}
         args = {**DEFAULT_POLICY["arguments"], **merged.get("arguments", {})}
         secrets = {**DEFAULT_POLICY["secrets"], **merged.get("secrets", {})}
+        session = {**DEFAULT_POLICY["session"], **merged.get("session", {})}
         return cls(
             injection_threshold=float(merged["injection_threshold"]),
             redact_secrets=bool(merged["redact_secrets"]),
@@ -100,6 +118,9 @@ class Policy:
             allowed_domains=list(net["allowed_domains"]),
             blocked_domains=list(net["blocked_domains"]),
             blocked_arg_patterns=list(args["blocked_patterns"]),
+            session_taint_effects=list(session["taint_effects"]),
+            session_action=str(session["action"]),
+            unlabeled_result=str(session["unlabeled_result"]),
             secret_patterns=dict(secrets["extra_patterns"]),
         )
 
