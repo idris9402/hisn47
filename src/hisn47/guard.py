@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .injection import detect_injection
-from .policy import LABELS, Decision, Policy, call_hash
+from .policy import LABELS, Decision, Policy, call_hash, effective_effect
 from .secrets import Finding, redact, scan_secrets
 
 
@@ -135,18 +135,28 @@ class Guard:
         return CheckResult(False, text, findings, reasons)
 
     # ---- actions: tool calls the agent wants to make ----------------
-    def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None) -> Decision:
+    def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None,
+                   annotations: dict | None = None) -> Decision:
         """Check one tool call. ``effect`` (read / write / external / irreversible) is optional.
+
+        ``annotations`` are MCP tool annotations (``destructiveHint``, ``openWorldHint``).
+        They can only make a call stricter: ``readOnlyHint`` never lowers an effect.
 
         The returned Decision carries ``call_hash``, a fingerprint of the exact tool and
         arguments that were checked (and approved, if a human was asked).
         """
-        decision = self.policy.check_tool(tool, args, effect=effect)
+        decision = self.policy.check_tool(tool, args, effect=effect, annotations=annotations)
+        effect, _ = effective_effect(effect, annotations)
         labels = self.session_labels()
         if (labels and effect in self.policy.session_taint_effects
                 and decision.action in ("allow", "ask")):
             why = f"this run has read {'/'.join(sorted(labels))} data and effect '{effect}' is restricted"
-            if self.policy.session_action == "block":
+            if self.policy.session_mode == "observe":
+                # log only: record what the session rule would have done, change nothing
+                would = "block" if self.policy.session_action == "block" else "ask"
+                decision = Decision(decision.action, decision.reasons, decision.call_hash,
+                                    observed=[f"session rule would {would}: {why}"])
+            elif self.policy.session_action == "block":
                 decision = Decision("block", [why], decision.call_hash)
             else:
                 decision = Decision("ask", decision.reasons + [why + ": requires human approval"],
@@ -155,10 +165,12 @@ class Guard:
             approved = bool(self.on_approval and self.on_approval(tool, args or {}))
             decision = Decision("allow" if approved else "block",
                                 decision.reasons + (["approved by human"] if approved else ["not approved"]),
-                                decision.call_hash)
+                                decision.call_hash, observed=decision.observed)
         extra = {"effect": effect} if effect else {}
         if labels:
             extra["session_labels"] = sorted(labels)
+        if decision.observed:
+            extra["observed"] = decision.observed
         self._audit("tool", decision.allowed, decision.reasons, tool=tool,
                     call_hash=decision.call_hash, **extra)
         return decision
@@ -205,7 +217,7 @@ class Guard:
         return value
 
     def protect(self, tool_name: str | None = None, effect: str | None = None,
-                label: str | None = None) -> Callable:
+                label: str | None = None, annotations: dict | None = None) -> Callable:
         """Decorator: guard a Python function used as an agent tool.
 
         Checks the call against the policy, then scans the result (strings,
@@ -231,7 +243,7 @@ class Guard:
                                  for k, v in bound.arguments.items()}
                 except (TypeError, ValueError):
                     call_args = {"args": list(args), **kwargs} if args else dict(kwargs)
-                decision = self.check_tool(name, call_args, effect=effect)
+                decision = self.check_tool(name, call_args, effect=effect, annotations=annotations)
                 if not decision.allowed:
                     raise HisnBlocked(decision.reasons)
                 out = fn(*args, **kwargs)

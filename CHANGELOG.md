@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Observe mode: `[session] mode = "observe"` records in the audit log (`observed`) and on `Decision.observed` which calls the session rule would have sent to a human or blocked, and changes nothing. Use it to see the prompt volume on your own runs before enforcing.
+- MCP annotations: `check_tool(..., annotations=)` and `protect(annotations=)` accept `destructiveHint` and `openWorldHint`, which can only raise the effect (to `irreversible` / `external`). `readOnlyHint` never lowers anything, and annotations cannot escape `unknown_effect`.
 - Session state: `protect(label=private|untrusted|public)`, `guard.mark()`, `guard.session_labels()`, `guard.reset_session()`. Once a run has read private or untrusted data, effects in `[session] taint_effects` need a human (`action = "ask"`) or are blocked (`"block"`). `unlabeled_result` sets the label of undeclared results. Off by default; the audit log records the labels.
 - Effect tiers: declare a call's effect (`read`, `write`, `external`, `irreversible`) with `check_tool(..., effect=)` or `protect(effect=)`, and set `approval_effects`, `block_effects` and `unknown_effect` in the policy.
 - `Decision.call_hash` and `Guard.matches()` bind an approval to the exact tool and arguments; the audit log records the hash and effect.

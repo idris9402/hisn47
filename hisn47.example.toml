@@ -38,3 +38,4 @@ blocked_patterns = ['rm\s+-rf\s+/', '(?i)drop\s+table', 'curl[^|]*\|\s*(?:ba)?sh
 taint_effects = []                             # e.g. ["external", "irreversible"]; empty = off
 action = "ask"                                 # "ask" a human or "block"
 unlabeled_result = "public"                    # "private" makes anything undeclared count as private
+mode = "enforce"                               # "observe" only logs what the rule would have done
