@@ -496,6 +496,7 @@ def test_session_labels_are_audited_and_blocked_results_do_not_taint(tmp_path):
 @pytest.mark.parametrize("kwargs", [
     {"session_taint_effects": ["nuclear"]},
     {"session_action": "maybe"},
+    {"session_mode": "dry"},
     {"unlabeled_result": "secret"},
 ])
 def test_invalid_session_settings_are_rejected(kwargs):
@@ -505,3 +506,43 @@ def test_invalid_session_settings_are_rejected(kwargs):
         Guard().mark("secret")
     with pytest.raises(ValueError):
         Guard().protect(label="secret")
+
+
+def test_observe_mode_logs_but_changes_nothing(tmp_path):
+    log = tmp_path / "audit.jsonl"
+    p = _taint_policy()
+    p.session_mode = "observe"
+    g = Guard(p, audit_log=log)
+    g.mark("private")
+    d = g.check_tool("post", {}, effect="external")
+    assert d.allowed                                   # nothing is enforced
+    assert d.observed and "would ask" in d.observed[0]
+    last = json.loads(log.read_text().splitlines()[-1])
+    assert last["observed"] == d.observed
+    p.session_action = "block"
+    assert "would block" in g.check_tool("post", {}, effect="external").observed[0]
+
+
+def test_enforce_mode_is_unchanged_by_default():
+    g = Guard(_taint_policy())
+    g.mark("private")
+    assert not g.check_tool("post", {}, effect="external").allowed
+    assert g.check_tool("post", {}, effect="external").observed == []
+
+
+def test_annotations_only_raise_the_effect():
+    p = Policy(approval_effects=["external"], block_effects=["irreversible"])
+    g = Guard(p)
+    # openWorldHint lifts a declared "read" to "external", which needs approval (no approver: refused)
+    assert not g.check_tool("t", {}, effect="read", annotations={"openWorldHint": True}).allowed
+    d = Guard(p).check_tool("t", {}, effect="write", annotations={"destructiveHint": True})
+    assert d.action == "block" and "effect 'irreversible' is blocked by policy" in d.reasons[-1]
+    # readOnlyHint can never lower a declared effect
+    assert p.check_tool("t", {}, effect="external", annotations={"readOnlyHint": True}).action == "ask"
+    assert p.check_tool("t", {}, effect="irreversible", annotations={"readOnlyHint": True}).action == "block"
+
+
+def test_annotations_cannot_escape_unknown_effect():
+    p = Policy(unknown_effect="block")
+    assert p.check_tool("t", {}, annotations={"readOnlyHint": True}).action == "block"
+    assert p.check_tool("t", {}, annotations={"destructiveHint": False}).action == "block"

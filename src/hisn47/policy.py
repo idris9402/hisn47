@@ -20,7 +20,7 @@ DEFAULT_POLICY = {
     "block_on_secret_in_tool_args": True,
     "tools": {"allow": ["*"], "deny": [], "require_approval": [],
               "approval_effects": [], "block_effects": [], "unknown_effect": "allow"},
-    "session": {"taint_effects": [], "action": "ask", "unlabeled_result": "public"},
+    "session": {"taint_effects": [], "action": "ask", "unlabeled_result": "public", "mode": "enforce"},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
     "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
     "secrets": {"extra_patterns": {}},
@@ -30,6 +30,29 @@ EFFECTS = ("read", "write", "external", "irreversible")
 UNKNOWN_EFFECT_ACTIONS = ("allow", "ask", "block")
 LABELS = ("public", "private", "untrusted")        # what a tool result carries
 SESSION_ACTIONS = ("ask", "block")
+SESSION_MODES = ("enforce", "observe")
+
+
+def effective_effect(effect: str | None, annotations: dict | None) -> tuple[str | None, list[str]]:
+    """Combine a declared effect with MCP tool annotations, in one direction only.
+
+    ``destructiveHint`` raises the effect to at least ``irreversible`` and ``openWorldHint``
+    to at least ``external``. ``readOnlyHint`` never lowers anything, so a server that
+    describes itself badly cannot buy fewer prompts. Returns (effect, notes).
+    """
+    if not annotations:
+        return effect, []
+    implied: list[tuple[str, str]] = []
+    if annotations.get("destructiveHint") is True:
+        implied.append(("irreversible", "destructiveHint"))
+    if annotations.get("openWorldHint") is True:
+        implied.append(("external", "openWorldHint"))
+    best, notes = effect, []
+    for eff, hint in implied:
+        if best is None or EFFECTS.index(eff) > EFFECTS.index(best):
+            best = eff
+            notes.append(f"annotation {hint} raised the effect to '{eff}'")
+    return best, notes
 
 
 def call_hash(tool: str, args: dict | None) -> str:
@@ -47,6 +70,7 @@ class Decision:
     action: str                      # "allow", "block" or "ask"
     reasons: list[str] = field(default_factory=list)
     call_hash: str = ""              # fingerprint of the exact call that was checked
+    observed: list[str] = field(default_factory=list)   # what observe mode would have done
 
     @property
     def allowed(self) -> bool:
@@ -78,6 +102,7 @@ class Policy:
     # to treat anything unknown as private.
     session_taint_effects: list[str] = field(default_factory=list)
     session_action: str = "ask"
+    session_mode: str = "enforce"      # "observe" only records what the session rule would do
     unlabeled_result: str = "public"
     # Your own secret formats: {rule_name: regex}. Validated when the policy is built.
     secret_patterns: dict[str, str] = field(default_factory=dict)
@@ -90,6 +115,8 @@ class Policy:
         for e in self.session_taint_effects:
             if e not in EFFECTS:
                 raise ValueError(f"unknown effect {e!r}; use one of {', '.join(EFFECTS)}")
+        if self.session_mode not in SESSION_MODES:
+            raise ValueError(f"session mode must be one of {', '.join(SESSION_MODES)}")
         if self.session_action not in SESSION_ACTIONS:
             raise ValueError(f"session action must be one of {', '.join(SESSION_ACTIONS)}")
         if self.unlabeled_result not in LABELS:
@@ -120,6 +147,7 @@ class Policy:
             blocked_arg_patterns=list(args["blocked_patterns"]),
             session_taint_effects=list(session["taint_effects"]),
             session_action=str(session["action"]),
+            session_mode=str(session["mode"]),
             unlabeled_result=str(session["unlabeled_result"]),
             secret_patterns=dict(secrets["extra_patterns"]),
         )
@@ -147,13 +175,17 @@ class Policy:
             return False
         return hit(self.allowed_domains)
 
-    def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None) -> Decision:
+    def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None,
+                   annotations: dict | None = None) -> Decision:
         """Decide whether a call may run. ``effect`` is optional and, when given, must be
-        one of read / write / external / irreversible."""
+        one of read / write / external / irreversible. ``annotations`` are MCP tool
+        annotations; they can only raise the effect, never lower it."""
         h = call_hash(tool, args)
         if effect is not None and effect not in EFFECTS:
             return Decision("block", [f"unknown effect {effect!r}"], h)
-        reasons: list[str] = []
+        declared = effect
+        effect, notes = effective_effect(effect, annotations)
+        reasons: list[str] = list(notes)
         args_text = json.dumps(args or {}, ensure_ascii=False)
 
         if self._match(tool, self.tools_deny) or not self._match(tool, self.tools_allow):
@@ -175,7 +207,7 @@ class Policy:
 
         if effect is not None and effect in self.block_effects:
             return Decision("block", [f"effect '{effect}' is blocked by policy"], h)
-        if effect is None and self.unknown_effect == "block":
+        if declared is None and self.unknown_effect == "block":
             return Decision("block", ["no effect declared and unknown_effect is 'block'"], h)
 
         if self._match(tool, self.tools_approval):
@@ -184,7 +216,7 @@ class Policy:
         if effect is not None and effect in self.approval_effects:
             reasons.append(f"effect '{effect}' requires human approval")
             return Decision("ask", reasons, h)
-        if effect is None and self.unknown_effect == "ask":
+        if declared is None and self.unknown_effect == "ask":
             reasons.append("no effect declared: requires human approval")
             return Decision("ask", reasons, h)
 

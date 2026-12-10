@@ -115,6 +115,10 @@ with guard.run("job-42"):                       # labels are kept per run
 
 How it works: `protect(label=...)` records what a tool's result carries after the result passed the checks. `guard.mark("untrusted")` does the same by hand, and `guard.reset_session()` clears the current run. With the defaults nothing changes: `taint_effects` is empty and unlabeled results count as `public`.
 
+**Try it without enforcing.** Set `mode = "observe"` under `[session]`. Nothing changes for the agent, but every call the rule would have sent to a human (or blocked) is recorded in the audit log under `observed` and on `Decision.observed`, so you can see the prompt volume on your own runs before turning it on.
+
+**MCP annotations.** If a tool comes from an MCP server, pass its annotations: `guard.check_tool(name, args, annotations=tool.annotations)`. `destructiveHint` raises the effect to at least `irreversible` and `openWorldHint` to at least `external`. They only ever push toward caution: `readOnlyHint` never lowers an effect, and annotations cannot get a call out of `unknown_effect`, so a server that describes itself badly cannot buy fewer prompts.
+
 Limits, stated plainly: labels are **declared by you**, Hisn47 does not classify data on its own. The safe default is `unlabeled_result = "private"`, which makes anything undeclared count as private. State is in memory, per `Guard` object and per run id (`guard.run`), and calls without a run id share one default run.
 
 ## Policy file
