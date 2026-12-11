@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .injection import detect_injection
-from .policy import LABELS, Decision, Policy, call_hash, effective_effect
+from .policy import LABELS, Decision, Policy, call_hash
 from .secrets import Finding, redact, scan_secrets
 
 
@@ -146,7 +146,7 @@ class Guard:
         arguments that were checked (and approved, if a human was asked).
         """
         decision = self.policy.check_tool(tool, args, effect=effect, annotations=annotations)
-        effect, _ = effective_effect(effect, annotations)
+        effect, _, _ = self.policy.resolve_effect(effect, annotations, args)
         labels = self.session_labels()
         if (labels and effect in self.policy.session_taint_effects
                 and decision.action in ("allow", "ask")):

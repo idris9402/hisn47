@@ -546,3 +546,42 @@ def test_annotations_cannot_escape_unknown_effect():
     p = Policy(unknown_effect="block")
     assert p.check_tool("t", {}, annotations={"readOnlyHint": True}).action == "block"
     assert p.check_tool("t", {}, annotations={"destructiveHint": False}).action == "block"
+
+
+def test_flag_args_on_read_tool_follow_the_policy():
+    git_diff = {"repo": "/r", "target": "--output=/some/file"}
+    # off by default: nothing changes
+    assert Policy().check_tool("git_diff", git_diff, effect="read").allowed
+    p = Policy(flag_args_on_read="write", approval_effects=["write"])
+    assert p.check_tool("git_diff", git_diff, effect="read").action == "ask"          # now a write
+    assert p.check_tool("git_diff", {"target": "main"}, effect="read").allowed        # plain value
+    assert p.check_tool("git_diff", {"n": "-5"}, effect="read").allowed               # a negative number
+    assert Policy(flag_args_on_read="ask").check_tool("git_diff", git_diff, effect="read").action == "ask"
+    assert Policy(flag_args_on_read="block").check_tool("git_diff", git_diff, effect="read").action == "block"
+
+
+def test_flag_args_are_found_in_nested_values_and_ignore_write_tools():
+    p = Policy(flag_args_on_read="block")
+    assert p.check_tool("t", {"opts": ["a", {"x": "--force"}]}, effect="read").action == "block"
+    assert p.check_tool("t", {"x": "--force"}, effect="write").allowed                # not a read tool
+
+
+def test_read_only_hint_does_not_hide_a_flag_argument():
+    # the hint is honest and still wrong: --output turns a diff into a file write
+    p = Policy(flag_args_on_read="block")
+    d = p.check_tool("git_diff", {"target": "--output=/etc/x"}, annotations={"readOnlyHint": True})
+    assert d.action == "block"
+
+
+def test_flag_args_follow_session_rules_in_write_mode():
+    p = _taint_policy()
+    p.flag_args_on_read = "write"
+    p.session_taint_effects = ["write"]
+    g = Guard(p)
+    g.mark("private")
+    assert not g.check_tool("git_diff", {"target": "--output=x"}, effect="read").allowed
+
+
+def test_invalid_flag_args_mode_is_rejected():
+    with pytest.raises(ValueError):
+        Policy(flag_args_on_read="sometimes")

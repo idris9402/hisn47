@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `[tools] flag_args_on_read` (`off` default, `write`, `ask`, `block`): a tool declared `read` (or hinted `readOnlyHint`) that receives an option-like argument (starts with `-`, e.g. `--output=/some/file`) is treated as a write, asked or blocked, whatever its hint says. Heuristic; off by default.
+
 ## 0.3.0
 - Observe mode: `[session] mode = "observe"` records in the audit log (`observed`) and on `Decision.observed` which calls the session rule would have sent to a human or blocked, and changes nothing. Use it to see the prompt volume on your own runs before enforcing.
 - MCP annotations: `check_tool(..., annotations=)` and `protect(annotations=)` accept `destructiveHint` and `openWorldHint`, which can only raise the effect (to `irreversible` / `external`). `readOnlyHint` never lowers anything, and annotations cannot escape `unknown_effect`.
