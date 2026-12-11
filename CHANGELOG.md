@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 - `[tools] flag_args_on_read` (`off` default, `write`, `ask`, `block`): a tool declared `read` (or hinted `readOnlyHint`) that receives an option-like argument (starts with `-`, e.g. `--output=/some/file`) is treated as a write, asked or blocked, whatever its hint says. Heuristic; off by default.
 
 ## 0.3.0
