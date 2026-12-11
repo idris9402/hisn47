@@ -119,6 +119,8 @@ How it works: `protect(label=...)` records what a tool's result carries after th
 
 **MCP annotations.** If a tool comes from an MCP server, pass its annotations: `guard.check_tool(name, args, annotations=tool.annotations)`. `destructiveHint` raises the effect to at least `irreversible` and `openWorldHint` to at least `external`. They only ever push toward caution: `readOnlyHint` never lowers an effect, and annotations cannot get a call out of `unknown_effect`, so a server that describes itself badly cannot buy fewer prompts.
 
+**An honest hint can still be wrong.** A tool can truthfully say it only reads and still write, if one of its arguments reaches a command as an option: a `git diff` given `--output=/some/file` overwrites a file. Set `flag_args_on_read` (under `[tools]`) to `"write"` (treat the call as a write, so your `approval_effects`, `block_effects` and session rules apply), `"ask"` or `"block"`. Then any argument that starts with `-` (nested values included, negative numbers excepted) on a tool declared `read`, or hinted `readOnlyHint` with no effect declared, is handled that way whatever the hint says. It is off by default, and it is a heuristic: it catches option-shaped values, not every way to abuse a tool.
+
 Limits, stated plainly: labels are **declared by you**, Hisn47 does not classify data on its own. The safe default is `unlabeled_result = "private"`, which makes anything undeclared count as private. State is in memory, per `Guard` object and per run id (`guard.run`), and calls without a run id share one default run.
 
 ## Policy file

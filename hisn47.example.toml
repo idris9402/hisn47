@@ -18,6 +18,7 @@ require_approval = ["send_email", "make_payment"]
 approval_effects = ["external", "irreversible"]
 block_effects = []
 unknown_effect = "allow"                       # "allow", "ask" or "block" when no effect is declared
+flag_args_on_read = "off"                      # a read tool given an argument starting with "-": "off", "write", "ask" or "block"
 
 [network]
 allowed_domains = ["*"]                        # e.g. ["api.mycompany.com", "github.com"]

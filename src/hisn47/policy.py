@@ -19,7 +19,8 @@ DEFAULT_POLICY = {
     "redact_secrets": True,
     "block_on_secret_in_tool_args": True,
     "tools": {"allow": ["*"], "deny": [], "require_approval": [],
-              "approval_effects": [], "block_effects": [], "unknown_effect": "allow"},
+              "approval_effects": [], "block_effects": [], "unknown_effect": "allow",
+              "flag_args_on_read": "off"},
     "session": {"taint_effects": [], "action": "ask", "unlabeled_result": "public", "mode": "enforce"},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
     "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
@@ -31,6 +32,22 @@ UNKNOWN_EFFECT_ACTIONS = ("allow", "ask", "block")
 LABELS = ("public", "private", "untrusted")        # what a tool result carries
 SESSION_ACTIONS = ("ask", "block")
 SESSION_MODES = ("enforce", "observe")
+FLAG_ARG_MODES = ("off", "write", "ask", "block")
+_NUMBER = re.compile(r"-\d+(?:\.\d+)?")
+
+
+def has_flag_arg(value) -> bool:
+    """True if any string argument (nested too) looks like a command-line option.
+
+    ``-x`` and ``--output=/some/file`` count; negative numbers such as ``-5`` do not.
+    """
+    if isinstance(value, str):
+        return len(value) > 1 and value.startswith("-") and not _NUMBER.fullmatch(value)
+    if isinstance(value, dict):
+        return any(has_flag_arg(v) for v in value.values())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(has_flag_arg(v) for v in value)
+    return False
 
 
 def effective_effect(effect: str | None, annotations: dict | None) -> tuple[str | None, list[str]]:
@@ -96,6 +113,7 @@ class Policy:
     approval_effects: list[str] = field(default_factory=list)
     block_effects: list[str] = field(default_factory=list)
     unknown_effect: str = "allow"
+    flag_args_on_read: str = "off"    # a read tool given an option-like argument: off / write / ask / block
     # Session state: once a run has read "private" or "untrusted" data, calls whose effect is
     # in session_taint_effects need a human (session_action "ask") or are refused ("block").
     # unlabeled_result is the label given to results of tools that declare none; use "private"
@@ -121,6 +139,8 @@ class Policy:
             raise ValueError(f"session action must be one of {', '.join(SESSION_ACTIONS)}")
         if self.unlabeled_result not in LABELS:
             raise ValueError(f"unlabeled_result must be one of {', '.join(LABELS)}")
+        if self.flag_args_on_read not in FLAG_ARG_MODES:
+            raise ValueError(f"flag_args_on_read must be one of {', '.join(FLAG_ARG_MODES)}")
         if self.unknown_effect not in UNKNOWN_EFFECT_ACTIONS:
             raise ValueError(f"unknown_effect must be one of {', '.join(UNKNOWN_EFFECT_ACTIONS)}")
 
@@ -142,6 +162,7 @@ class Policy:
             approval_effects=list(tools["approval_effects"]),
             block_effects=list(tools["block_effects"]),
             unknown_effect=str(tools["unknown_effect"]),
+            flag_args_on_read=str(tools["flag_args_on_read"]),
             allowed_domains=list(net["allowed_domains"]),
             blocked_domains=list(net["blocked_domains"]),
             blocked_arg_patterns=list(args["blocked_patterns"]),
@@ -175,6 +196,21 @@ class Policy:
             return False
         return hit(self.allowed_domains)
 
+    def resolve_effect(self, effect: str | None, annotations: dict | None = None,
+                       args: dict | None = None) -> tuple[str | None, list[str], bool]:
+        """Effective effect of a call: declared effect, raised by annotations, and (when
+        ``flag_args_on_read`` is set) by option-like arguments on a tool that claims to
+        only read. Returns (effect, notes, flagged); ``flagged`` is True when such an
+        argument was found on a read-only tool."""
+        eff, notes = effective_effect(effect, annotations)
+        read_only = eff == "read" or (eff is None and bool((annotations or {}).get("readOnlyHint")))
+        flagged = (self.flag_args_on_read != "off" and read_only and has_flag_arg(args or {}))
+        if flagged:
+            notes = notes + ["a read-only tool was given an option-like argument (starts with '-')"]
+            if self.flag_args_on_read == "write":
+                eff = "write"
+        return eff, notes, flagged
+
     def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None,
                    annotations: dict | None = None) -> Decision:
         """Decide whether a call may run. ``effect`` is optional and, when given, must be
@@ -184,7 +220,7 @@ class Policy:
         if effect is not None and effect not in EFFECTS:
             return Decision("block", [f"unknown effect {effect!r}"], h)
         declared = effect
-        effect, notes = effective_effect(effect, annotations)
+        effect, notes, flagged = self.resolve_effect(effect, annotations, args)
         reasons: list[str] = list(notes)
         args_text = json.dumps(args or {}, ensure_ascii=False)
 
@@ -209,6 +245,10 @@ class Policy:
             return Decision("block", [f"effect '{effect}' is blocked by policy"], h)
         if declared is None and self.unknown_effect == "block":
             return Decision("block", ["no effect declared and unknown_effect is 'block'"], h)
+        if flagged and self.flag_args_on_read == "block":
+            return Decision("block", reasons + ["flag_args_on_read is 'block'"], h)
+        if flagged and self.flag_args_on_read == "ask":
+            return Decision("ask", reasons + ["option-like argument on a read-only tool: requires human approval"], h)
 
         if self._match(tool, self.tools_approval):
             reasons.append(f"tool '{tool}' requires human approval")
