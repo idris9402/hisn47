@@ -585,3 +585,51 @@ def test_flag_args_follow_session_rules_in_write_mode():
 def test_invalid_flag_args_mode_is_rejected():
     with pytest.raises(ValueError):
         Policy(flag_args_on_read="sometimes")
+
+
+# ---------- flag_args (any tool) and param_rules ----------
+def test_flag_args_any_tool_ask_and_block():
+    ask = Policy(flag_args="ask")
+    assert ask.check_tool("git_checkout", {"branch": "--output=/etc/x"}, effect="write").action == "ask"
+    assert ask.check_tool("git_checkout", {"branch": "main"}, effect="write").action == "allow"
+    assert ask.check_tool("calc", {"n": "-5"}).action == "allow"        # negative numbers are fine
+    block = Policy(flag_args="block")
+    d = block.check_tool("anything", {"x": ["ok", "-rf"]})
+    assert d.action == "block" and "option-like" in d.reasons[0]
+
+
+def test_flag_args_allow_exempts_tools():
+    p = Policy(flag_args="block", flag_args_allow=["grep_*"])
+    assert p.check_tool("grep_files", {"pattern": "-v"}).action == "allow"
+    assert p.check_tool("git_checkout", {"branch": "-v"}).action == "block"
+
+
+def test_param_rules_match_and_mismatch():
+    p = Policy(param_rules={"git_*": {"branch": r"[A-Za-z0-9_][A-Za-z0-9_./-]*"}})
+    assert p.check_tool("git_checkout", {"branch": "feature/x-1"}).action == "allow"
+    d = p.check_tool("git_checkout", {"branch": "--output=/tmp/x"})
+    assert d.action == "block" and "branch" in d.reasons[0]
+    assert p.check_tool("git_checkout", {"other": "--anything"}).action == "allow"   # parameter absent
+    assert p.check_tool("read_file", {"branch": "--x"}).action == "allow"            # other tool
+
+
+def test_param_rules_full_match_lists_and_nested():
+    p = Policy(param_rules={"git_diff": {"refs": r"[a-z0-9]+"}})
+    assert p.check_tool("git_diff", {"refs": ["abc", "def"]}).action == "allow"
+    assert p.check_tool("git_diff", {"refs": ["abc", "abc;rm"]}).action == "block"   # fullmatch, not search
+    assert p.check_tool("git_diff", {"refs": {"a": "b"}}).action == "block"          # not a plain value
+
+
+def test_invalid_regex_and_modes_rejected():
+    with pytest.raises(ValueError):
+        Policy(param_rules={"t": {"p": "("}})
+    with pytest.raises(ValueError):
+        Policy(flag_args="write")
+
+
+def test_new_options_load_from_dict():
+    p = Policy.from_dict({"tools": {"flag_args": "ask", "flag_args_allow": ["a_*"],
+                                    "param_rules": {"git_checkout": {"branch": "[a-z]+"}}}})
+    assert p.flag_args == "ask" and p.flag_args_allow == ["a_*"]
+    assert p.check_tool("git_checkout", {"branch": "-x"}).action == "block"
+    assert Policy.default().flag_args == "off"
