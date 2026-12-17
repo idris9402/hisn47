@@ -121,6 +121,15 @@ How it works: `protect(label=...)` records what a tool's result carries after th
 
 **An honest hint can still be wrong.** A tool can truthfully say it only reads and still write, if one of its arguments reaches a command as an option: a `git diff` given `--output=/some/file` overwrites a file. Set `flag_args_on_read` (under `[tools]`) to `"write"` (treat the call as a write, so your `approval_effects`, `block_effects` and session rules apply), `"ask"` or `"block"`. Then any argument that starts with `-` (nested values included, negative numbers excepted) on a tool declared `read`, or hinted `readOnlyHint` with no effect declared, is handled that way whatever the hint says. It is off by default, and it is a heuristic: it catches option-shaped values, not every way to abuse a tool.
 
+**Option-like values on any tool, and per-parameter rules.** `git_checkout` is a write tool, so `flag_args_on_read` never sees it. Set `flag_args` (under `[tools]`) to `"ask"` or `"block"` to check every tool; list tools that legitimately take `-` values in `flag_args_allow`. For tighter control, give a parameter an allowed pattern:
+
+```toml
+[tools.param_rules.git_checkout]
+branch = '[A-Za-z0-9_][A-Za-z0-9_./-]*'
+```
+
+The value (each element, for a list) must match the whole regex or the call is blocked. This is a second layer, not a replacement for the tool's own validation: Hisn47 executes nothing, so it cannot check that a value is a real git ref.
+
 Limits, stated plainly: labels are **declared by you**, Hisn47 does not classify data on its own. The safe default is `unlabeled_result = "private"`, which makes anything undeclared count as private. State is in memory, per `Guard` object and per run id (`guard.run`), and calls without a run id share one default run.
 
 ## Policy file

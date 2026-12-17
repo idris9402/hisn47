@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- `[tools] flag_args` (`off` default, `ask`, `block`): option-like arguments (start with `-`) are checked on any tool, not only read tools. `flag_args_allow` lists tool-name globs that legitimately take such values.
+- `[tools.param_rules.<tool>]`: a regex per parameter (tool names accept globs); the value, or each element of a list, must fully match or the call is blocked. Regexes are validated when the policy is built. Static check only: Hisn47 runs nothing, so it cannot confirm that a value is a real git ref the way the tool itself can.
+
 ## 0.3.1
 - `[tools] flag_args_on_read` (`off` default, `write`, `ask`, `block`): a tool declared `read` (or hinted `readOnlyHint`) that receives an option-like argument (starts with `-`, e.g. `--output=/some/file`) is treated as a write, asked or blocked, whatever its hint says. Heuristic; off by default.
 

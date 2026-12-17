@@ -20,7 +20,8 @@ DEFAULT_POLICY = {
     "block_on_secret_in_tool_args": True,
     "tools": {"allow": ["*"], "deny": [], "require_approval": [],
               "approval_effects": [], "block_effects": [], "unknown_effect": "allow",
-              "flag_args_on_read": "off"},
+              "flag_args_on_read": "off", "flag_args": "off", "flag_args_allow": [],
+              "param_rules": {}},
     "session": {"taint_effects": [], "action": "ask", "unlabeled_result": "public", "mode": "enforce"},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
     "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
@@ -33,6 +34,7 @@ LABELS = ("public", "private", "untrusted")        # what a tool result carries
 SESSION_ACTIONS = ("ask", "block")
 SESSION_MODES = ("enforce", "observe")
 FLAG_ARG_MODES = ("off", "write", "ask", "block")
+FLAG_ARGS_ANY_MODES = ("off", "ask", "block")
 _NUMBER = re.compile(r"-\d+(?:\.\d+)?")
 
 
@@ -114,6 +116,13 @@ class Policy:
     block_effects: list[str] = field(default_factory=list)
     unknown_effect: str = "allow"
     flag_args_on_read: str = "off"    # a read tool given an option-like argument: off / write / ask / block
+    # Option-like arguments on ANY tool (not only read tools): off / ask / block.
+    # flag_args_allow lists tool-name globs that legitimately take "-" values.
+    flag_args: str = "off"
+    flag_args_allow: list[str] = field(default_factory=list)
+    # Static per-parameter rules: {tool-glob: {parameter: regex}}. A value must fully match
+    # the regex (each element, for a list). Example: {"git_checkout": {"branch": "[A-Za-z0-9_][A-Za-z0-9_./-]*"}}
+    param_rules: dict[str, dict[str, str]] = field(default_factory=dict)
     # Session state: once a run has read "private" or "untrusted" data, calls whose effect is
     # in session_taint_effects need a human (session_action "ask") or are refused ("block").
     # unlabeled_result is the label given to results of tools that declare none; use "private"
@@ -141,6 +150,19 @@ class Policy:
             raise ValueError(f"unlabeled_result must be one of {', '.join(LABELS)}")
         if self.flag_args_on_read not in FLAG_ARG_MODES:
             raise ValueError(f"flag_args_on_read must be one of {', '.join(FLAG_ARG_MODES)}")
+        if self.flag_args not in FLAG_ARGS_ANY_MODES:
+            raise ValueError(f"flag_args must be one of {', '.join(FLAG_ARGS_ANY_MODES)}")
+        self._param_re: dict[str, dict[str, re.Pattern]] = {}
+        for tool_glob, rules in self.param_rules.items():
+            if not isinstance(rules, dict):
+                raise ValueError(f"param_rules for {tool_glob!r} must map parameter names to regexes")
+            compiled = {}
+            for param, pattern in rules.items():
+                try:
+                    compiled[param] = re.compile(pattern)
+                except re.error as exc:
+                    raise ValueError(f"param_rules {tool_glob!r}.{param!r}: bad regex ({exc})") from exc
+            self._param_re[tool_glob] = compiled
         if self.unknown_effect not in UNKNOWN_EFFECT_ACTIONS:
             raise ValueError(f"unknown_effect must be one of {', '.join(UNKNOWN_EFFECT_ACTIONS)}")
 
@@ -163,6 +185,9 @@ class Policy:
             block_effects=list(tools["block_effects"]),
             unknown_effect=str(tools["unknown_effect"]),
             flag_args_on_read=str(tools["flag_args_on_read"]),
+            flag_args=str(tools["flag_args"]),
+            flag_args_allow=list(tools["flag_args_allow"]),
+            param_rules={k: dict(v) for k, v in dict(tools["param_rules"]).items()},
             allowed_domains=list(net["allowed_domains"]),
             blocked_domains=list(net["blocked_domains"]),
             blocked_arg_patterns=list(args["blocked_patterns"]),
@@ -211,6 +236,23 @@ class Policy:
                 eff = "write"
         return eff, notes, flagged
 
+    def _param_violation(self, tool: str, args: dict) -> str | None:
+        """First parameter whose value does not fully match its configured regex."""
+        for tool_glob, rules in self._param_re.items():
+            if not fnmatch.fnmatch(tool, tool_glob):
+                continue
+            for param, rx in rules.items():
+                if param not in args:
+                    continue
+                value = args[param]
+                items = value if isinstance(value, (list, tuple)) else [value]
+                for item in items:
+                    if isinstance(item, (dict, list, tuple, set)) or item is None:
+                        return f"parameter '{param}' of '{tool}' is not a plain value"
+                    if not rx.fullmatch(str(item)):
+                        return f"parameter '{param}' of '{tool}' does not match its allowed pattern"
+        return None
+
     def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None,
                    annotations: dict | None = None) -> Decision:
         """Decide whether a call may run. ``effect`` is optional and, when given, must be
@@ -240,6 +282,17 @@ class Policy:
             leaks = scan_secrets(args_text, extra_patterns=self.secret_patterns)
             if leaks:
                 return Decision("block", [f"tool arguments contain a secret ({leaks[0].rule})"], h)
+
+        bad = self._param_violation(tool, args or {})
+        if bad:
+            return Decision("block", [bad], h)
+        if (self.flag_args != "off" and has_flag_arg(args or {})
+                and not self._match(tool, self.flag_args_allow)):
+            msg = "option-like argument (starts with '-')"
+            if self.flag_args == "block":
+                return Decision("block", [msg + " and flag_args is 'block'"], h)
+            reasons.append(msg + ": requires human approval")
+            return Decision("ask", reasons, h)
 
         if effect is not None and effect in self.block_effects:
             return Decision("block", [f"effect '{effect}' is blocked by policy"], h)
