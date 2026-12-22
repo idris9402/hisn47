@@ -4,6 +4,8 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
+import posixpath
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -21,7 +23,7 @@ DEFAULT_POLICY = {
     "tools": {"allow": ["*"], "deny": [], "require_approval": [],
               "approval_effects": [], "block_effects": [], "unknown_effect": "allow",
               "flag_args_on_read": "off", "flag_args": "off", "flag_args_allow": [],
-              "param_rules": {}},
+              "param_rules": {}, "path_rules": {}, "path_resolve": False},
     "session": {"taint_effects": [], "action": "ask", "unlabeled_result": "public", "mode": "enforce"},
     "network": {"allowed_domains": ["*"], "blocked_domains": []},
     "arguments": {"blocked_patterns": list(DEFAULT_BLOCKED_ARG_PATTERNS)},
@@ -123,6 +125,12 @@ class Policy:
     # Static per-parameter rules: {tool-glob: {parameter: regex}}. A value must fully match
     # the regex (each element, for a list). Example: {"git_checkout": {"branch": "[A-Za-z0-9_][A-Za-z0-9_./-]*"}}
     param_rules: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Path parameters: {tool-glob: {parameter: root or [roots]}}. The value must stay inside
+    # one of the roots. It is normalised first ("repo/../other" is refused, not matched as
+    # text). With path_resolve=True the check uses the real path (symlinks followed), which
+    # only makes sense when Hisn47 sees the same file system as the tool.
+    path_rules: dict[str, dict[str, str | list[str]]] = field(default_factory=dict)
+    path_resolve: bool = False
     # Session state: once a run has read "private" or "untrusted" data, calls whose effect is
     # in session_taint_effects need a human (session_action "ask") or are refused ("block").
     # unlabeled_result is the label given to results of tools that declare none; use "private"
@@ -163,6 +171,18 @@ class Policy:
                 except re.error as exc:
                     raise ValueError(f"param_rules {tool_glob!r}.{param!r}: bad regex ({exc})") from exc
             self._param_re[tool_glob] = compiled
+        self._path_roots: dict[str, dict[str, list[str]]] = {}
+        for tool_glob, rules in self.path_rules.items():
+            if not isinstance(rules, dict):
+                raise ValueError(f"path_rules for {tool_glob!r} must map parameter names to roots")
+            roots_by_param = {}
+            for param, roots in rules.items():
+                roots = [roots] if isinstance(roots, str) else roots
+                if (not isinstance(roots, (list, tuple)) or not roots
+                        or not all(isinstance(r, str) and r for r in roots)):
+                    raise ValueError(f"path_rules {tool_glob!r}.{param!r}: give a root or a non-empty list of roots")
+                roots_by_param[param] = [self._root(r) for r in roots]
+            self._path_roots[tool_glob] = roots_by_param
         if self.unknown_effect not in UNKNOWN_EFFECT_ACTIONS:
             raise ValueError(f"unknown_effect must be one of {', '.join(UNKNOWN_EFFECT_ACTIONS)}")
 
@@ -188,6 +208,8 @@ class Policy:
             flag_args=str(tools["flag_args"]),
             flag_args_allow=list(tools["flag_args_allow"]),
             param_rules={k: dict(v) for k, v in dict(tools["param_rules"]).items()},
+            path_rules={k: dict(v) for k, v in dict(tools["path_rules"]).items()},
+            path_resolve=bool(tools["path_resolve"]),
             allowed_domains=list(net["allowed_domains"]),
             blocked_domains=list(net["blocked_domains"]),
             blocked_arg_patterns=list(args["blocked_patterns"]),
@@ -236,6 +258,23 @@ class Policy:
                 eff = "write"
         return eff, notes, flagged
 
+    def _root(self, root: str) -> str:
+        root = root.replace("\\", "/")
+        return os.path.realpath(root) if self.path_resolve else posixpath.normpath(root)
+
+    def _path_inside(self, value: str, roots: list[str]) -> bool:
+        if "\0" in value:
+            return False
+        value = value.replace("\\", "/")
+        for root in roots:
+            # A relative value is read relative to the root; "../" is resolved, not matched.
+            candidate = posixpath.normpath(posixpath.join(root, value))
+            if self.path_resolve:
+                candidate = os.path.realpath(candidate)
+            if candidate == root or candidate.startswith(root.rstrip("/") + "/"):
+                return True
+        return False
+
     def _param_violation(self, tool: str, args: dict) -> str | None:
         """First parameter whose value does not fully match its configured regex."""
         for tool_glob, rules in self._param_re.items():
@@ -251,6 +290,19 @@ class Policy:
                         return f"parameter '{param}' of '{tool}' is not a plain value"
                     if not rx.fullmatch(str(item)):
                         return f"parameter '{param}' of '{tool}' does not match its allowed pattern"
+        for tool_glob, rules in self._path_roots.items():
+            if not fnmatch.fnmatch(tool, tool_glob):
+                continue
+            for param, roots in rules.items():
+                if param not in args:
+                    continue
+                value = args[param]
+                items = value if isinstance(value, (list, tuple)) else [value]
+                for item in items:
+                    if not isinstance(item, str):
+                        return f"parameter '{param}' of '{tool}' is not a plain path"
+                    if not self._path_inside(item, roots):
+                        return f"parameter '{param}' of '{tool}' is outside its allowed path"
         return None
 
     def check_tool(self, tool: str, args: dict | None = None, effect: str | None = None,

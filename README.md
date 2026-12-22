@@ -130,6 +130,18 @@ branch = '[A-Za-z0-9_][A-Za-z0-9_./-]*'
 
 The value (each element, for a list) must match the whole regex or the call is blocked. This is a second layer, not a replacement for the tool's own validation: Hisn47 executes nothing, so it cannot check that a value is a real git ref.
 
+**Path parameters.** Do not use a regex such as `repo/.*` for a path: it matches the raw text, so `repo/../other` passes, and a symlink inside the repo can reach the same place with no dots at all. Use `path_rules` instead:
+
+```toml
+[tools]
+path_resolve = false          # true: follow symlinks (only if Hisn47 sees the tool's file system)
+
+[tools.path_rules.read_file]
+path = "/work/repo"           # a root, or a list of roots
+```
+
+The value (each element, for a list) is normalised and must stay inside a root; a relative value is read relative to the root. With `path_resolve = true` the real path is checked, so a symlink that leaves the root is refused. Without it, Hisn47 only works on the text and **cannot detect symlinks**, because it never touches the file system. The tool should still do its own check.
+
 Limits, stated plainly: labels are **declared by you**, Hisn47 does not classify data on its own. The safe default is `unlabeled_result = "private"`, which makes anything undeclared count as private. State is in memory, per `Guard` object and per run id (`guard.run`), and calls without a run id share one default run.
 
 ## Policy file

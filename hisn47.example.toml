@@ -27,6 +27,12 @@ flag_args_allow = []                           # tool-name globs that legitimate
 # [tools.param_rules.git_checkout]
 # branch = '[A-Za-z0-9_][A-Za-z0-9_./-]*'
 
+# A path parameter must stay inside a root (normalised: "../" is resolved, not matched as text).
+# path_resolve = true also follows symlinks; use it only if Hisn47 sees the tool's file system.
+path_resolve = false
+# [tools.path_rules.read_file]
+# path = "/work/repo"                          # a root, or a list of roots
+
 [network]
 allowed_domains = ["*"]                        # e.g. ["api.mycompany.com", "github.com"]
 blocked_domains = ["pastebin.com", "webhook.site", "ngrok.io"]

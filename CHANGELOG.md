@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+- `[tools.path_rules.<tool>]`: a parameter that holds a path must stay inside a root (or a list of roots). The value is normalised first, so `repo/../other` is refused instead of being matched as text, and a relative value is read relative to the root. Backslashes count as separators and a NUL byte is refused.
+- `[tools] path_resolve = true`: the check uses the real path (symlinks followed). Use it only when Hisn47 sees the same file system as the tool. Without it, a symlink inside the allowed root that points outside cannot be detected, because Hisn47 does not touch the file system. This is a known limit, not a guarantee.
+- Both are off by default; `param_rules` is unchanged. Thanks to the Reddit reviewer who pointed out that a pattern such as `repo/.*` on the raw string lets `repo/../other` through.
+
 ## 0.3.2
 - `[tools] flag_args` (`off` default, `ask`, `block`): option-like arguments (start with `-`) are checked on any tool, not only read tools. `flag_args_allow` lists tool-name globs that legitimately take such values.
 - `[tools.param_rules.<tool>]`: a regex per parameter (tool names accept globs); the value, or each element of a list, must fully match or the call is blocked. Regexes are validated when the policy is built. Static check only: Hisn47 runs nothing, so it cannot confirm that a value is a real git ref the way the tool itself can.
