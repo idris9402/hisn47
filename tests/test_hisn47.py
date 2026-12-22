@@ -633,3 +633,52 @@ def test_new_options_load_from_dict():
     assert p.flag_args == "ask" and p.flag_args_allow == ["a_*"]
     assert p.check_tool("git_checkout", {"branch": "-x"}).action == "block"
     assert Policy.default().flag_args == "off"
+
+
+# ---------- path_rules ----------
+def test_path_rules_refuse_dotdot_that_a_regex_would_let_through():
+    # A regex like "repo/.*" on the raw string lets this through; path_rules does not.
+    assert Policy(param_rules={"read_file": {"path": r"repo/.*"}}).check_tool(
+        "read_file", {"path": "repo/../other"}).action == "allow"
+    p = Policy(path_rules={"read_file": {"path": "/work/repo"}})
+    assert p.check_tool("read_file", {"path": "/work/repo/src/a.py"}).action == "allow"
+    assert p.check_tool("read_file", {"path": "src/a.py"}).action == "allow"            # relative to the root
+    assert p.check_tool("read_file", {"path": "/work/repo"}).action == "allow"
+    for bad in ("/work/repo/../other", "../other", "/etc/passwd", "/work/repository/x",
+                "src/../../x", "/work/repo/./../x", "..\\other", "a\0b"):
+        d = p.check_tool("read_file", {"path": bad})
+        assert d.action == "block" and "outside" in d.reasons[0], bad
+
+
+def test_path_rules_lists_globs_multiple_roots_and_plain_values():
+    p = Policy(path_rules={"fs_*": {"paths": ["/a", "/b"]}})
+    assert p.check_tool("fs_read", {"paths": ["/a/x", "/b/y"]}).action == "allow"
+    assert p.check_tool("fs_read", {"paths": ["/a/x", "/c/y"]}).action == "block"
+    assert p.check_tool("fs_read", {"paths": 5}).action == "block"                      # not a path
+    assert p.check_tool("fs_read", {"other": "/etc"}).action == "allow"                 # parameter absent
+    assert p.check_tool("net_get", {"paths": "/etc"}).action == "allow"                 # other tool
+
+
+def test_path_rules_resolve_follows_symlinks(tmp_path):
+    root = tmp_path / "repo"
+    outside = tmp_path / "other"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "secret.txt").write_text("x")
+    (root / "link").symlink_to(outside)                    # a link inside the repo, no dots at all
+    (root / "ok.txt").write_text("y")
+    text_only = Policy(path_rules={"read_file": {"path": str(root)}})
+    assert text_only.check_tool("read_file", {"path": str(root / "link" / "secret.txt")}).action == "allow"
+    real = Policy(path_rules={"read_file": {"path": str(root)}}, path_resolve=True)
+    assert real.check_tool("read_file", {"path": str(root / "link" / "secret.txt")}).action == "block"
+    assert real.check_tool("read_file", {"path": str(root / "ok.txt")}).action == "allow"
+    assert real.check_tool("read_file", {"path": str(root / "new" / "file.txt")}).action == "allow"   # does not exist yet
+
+
+def test_path_rules_validation_and_load_from_dict():
+    for bad in ({"t": {"p": ""}}, {"t": {"p": []}}, {"t": {"p": [1]}}, {"t": "x"}):
+        with pytest.raises(ValueError):
+            Policy(path_rules=bad)
+    p = Policy.from_dict({"tools": {"path_resolve": False, "path_rules": {"read_file": {"path": "/w"}}}})
+    assert p.check_tool("read_file", {"path": "/w/../x"}).action == "block"
+    assert Policy.default().path_rules == {} and Policy.default().path_resolve is False
